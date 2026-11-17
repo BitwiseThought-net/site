@@ -3,3 +3,5 @@ npm-debug.log
 .git
 *.zip
 README.md
+.env
+.env.*
