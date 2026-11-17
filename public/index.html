@@ -65,25 +65,98 @@
   </div>
 
 <script>
-(async () => {
+(() => {
   const bits = document.getElementById("bits");
   const thought = document.getElementById("thought");
   const thoughtImg = document.getElementById("thought-img");
-  try {
-    const res = await fetch("/api/logo", { cache: "no-store" });
-    const data = await res.json();
-    if (!data.active) return;               // expired or no record: logo stays as is
 
-    // Load straight into the real <img> (one download), and only swap once it has loaded and
-    // decoded, so a broken or slow link never leaves a blank brain.
-    thoughtImg.decoding = "async";
-    thoughtImg.src = data.url;
-    await thoughtImg.decode();
-    thought.hidden = false;
-    bits.hidden = true;
-  } catch (e) {
-    /* leave the default logo in place */
+  // setTimeout can't wait longer than ~24.8 days (it would fire at once), so long expiries are
+  // re-checked at least this often. Each re-check is one tiny request.
+  const MAX_WAIT_MS = 60 * 60 * 1000;
+
+  let run = 0;            // bumped on every check, so a slow, stale response can never overwrite a newer one
+  let timer = null;
+  let shown = null;       // { url, expiryMs } of the record currently on screen, or null for the default logo
+  let skewMs = 0;         // server clock minus this visitor's clock
+
+  const serverNow = () => Date.now() + skewMs;
+
+  function showDefault() {
+    thought.hidden = true;
+    bits.hidden = false;
+    shown = null;
   }
+
+  // Check again just after `expiryMs` (server time). A little jitter means many open tabs don't all
+  // hit the server in the same instant. If the server *still* says active after its own expiry time
+  // (a clock mismatch, or a cache in front of it), back off 1s, 2s, 4s ... up to a minute instead of
+  // hammering it.
+  let lateChecks = 0;
+  function scheduleRefresh(expiryMs) {
+    clearTimeout(timer);
+    const remaining = expiryMs - serverNow();
+    let wait;
+    if (remaining > 0) {
+      lateChecks = 0;
+      wait = remaining + 250 + Math.random() * 1000;
+    } else {
+      wait = Math.min(1000 * 2 ** lateChecks++, 60 * 1000);
+    }
+    timer = setTimeout(refresh, Math.min(Math.max(wait, 1000), MAX_WAIT_MS));
+  }
+
+  async function refresh() {
+    const mine = ++run;
+    clearTimeout(timer);
+
+    let data;
+    try {
+      const res = await fetch("/api/logo", { cache: "no-store" });
+      data = await res.json();
+      // Follow the server's clock (the Date header), not the visitor's, which may be wrong.
+      const serverDate = Date.parse(res.headers.get("Date") || "");
+      if (!isNaN(serverDate)) skewMs = serverDate - Date.now();
+    } catch (e) {
+      if (mine !== run) return;
+      // Couldn't reach the server. Keep a still-valid image and try again at its expiry;
+      // otherwise fall back to the normal logo.
+      if (shown && serverNow() < shown.expiryMs) scheduleRefresh(shown.expiryMs);
+      else showDefault();
+      return;
+    }
+    if (mine !== run) return;
+
+    // Expired, or no record: the normal logo.
+    if (!data.active) return showDefault();
+
+    const expiryMs = Date.parse(data.expiry);
+    if (!shown || shown.url !== data.url) {
+      try {
+        // Load straight into the real <img> (one download); swap only once it has decoded, so a
+        // broken or slow link never leaves a blank brain.
+        thoughtImg.decoding = "async";
+        thoughtImg.src = data.url;
+        await thoughtImg.decode();
+      } catch (e) {
+        if (mine === run) showDefault();
+        return;
+      }
+      if (mine !== run) return;
+      thought.hidden = false;
+      bits.hidden = true;
+    }
+    shown = { url: data.url, expiryMs };
+    scheduleRefresh(expiryMs);
+  }
+
+  // Background tabs can pause timers, and a page restored from the back/forward cache is stale:
+  // when the page is visible again, re-check if the image has expired in the meantime.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && shown && serverNow() >= shown.expiryMs) refresh();
+  });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
+
+  refresh();
 })();
 </script>
 </body>
