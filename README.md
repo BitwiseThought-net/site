@@ -2,7 +2,7 @@
 
 ## Run with Docker
     docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
-    docker compose exec app ./test-teapot.sh          # teapot replaces the bits for 15 seconds
+    docker compose exec app ./test-image.sh          # teapot replaces the bits for 15 seconds
     docker compose exec app ./add-record.sh "https://example.com/pic.png" 30s   # show any image for 30s
     docker compose logs -f app
     docker compose down                   # add -v to also delete the database volume
@@ -15,7 +15,8 @@ remove the `mongo` service and `depends_on`, and set `MONGO_URI` on the app.
     npm install
     MONGO_URI="mongodb://localhost:27017" npm start      # http://localhost:8181
 
-Env vars: MONGO_URI, MONGO_DB (bitwisethought), MONGO_COLLECTION (logo_overrides), PORT (8181).
+Env vars: MONGO_URI, MONGO_DB (bitwisethought), MONGO_COLLECTION (logo_overrides), PORT (8181), plus the
+records-API settings in `.env` (API_ENDPOINT, API_TOKEN, DEFAULT_EXPIRY, TRUST_PROXY; see below).
 
 ## Record format (latest `_id` wins)
     { "url": "https://example.com/bits.png", "expiry": ISODate("2026-12-01T00:00:00Z") }
@@ -34,7 +35,51 @@ Transparent areas inside an image (e.g. PNG backgrounds) still show black, as th
 To show the whole image instead (with possible empty bands), change `cover` to `contain` in
 `public/index.html`.
 
-## Adding records: `add-record.sh <url> <expiry>`
+## Settings in `.env`
+Copy the template once, then edit it (`.env` is git-ignored and never copied into the image):
+
+    cp .env.example .env
+    docker compose up -d          # re-run after any change to .env
+
+| variable         | default         | meaning |
+|------------------|-----------------|---------|
+| `API_ENDPOINT`   | `/api/records`  | path of the POST endpoint. Letters, digits and `. _ ~ - /` only; may not be `/` or `/api/logo`. An invalid value stops the server at startup with a clear message. |
+| `API_TOKEN`      | *(empty)*       | secret bearer token, at least 32 characters (`openssl rand -hex 32`). The endpoint is disabled (503) until it is set. |
+| `DEFAULT_EXPIRY` | `24h`           | expiry used when a request has none: `30s`, `5m`, `2h`, `1h30m` |
+| `TRUST_PROXY`    | *(unset)*       | number of reverse proxies in front of the app (e.g. `1`), so rate limiting sees real client IPs |
+| `APP_PORT`       | `8181`          | host port (read by docker compose) |
+
+## REST API: `POST <API_ENDPOINT>`
+Adds a record from anywhere (scripts, shortcuts, other services). The newest record is what the page shows.
+
+    curl -X POST http://localhost:8181/api/records \
+      -H "Authorization: Bearer $API_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"url": "https://example.com/pic.png", "expiry": "30s"}'
+
+(Use whatever path you set in `API_ENDPOINT`; any other path, including the old default, returns 404.)
+
+| field    | required | meaning |
+|----------|----------|---------|
+| `url`    | yes | `http(s)` image URL, or a site path such as `/test/teapot.png` |
+| `expiry` | no  | a duration from now (`30s`, `5m`, `2h`, `1h30m15s`) **or** an ISO datetime with a timezone (`2026-12-01T18:30:00Z`, `...-08:00`). Omitted = `DEFAULT_EXPIRY`. |
+
+Unknown fields are rejected (so a typo like `expires` can't silently use the default).
+
+**Responses:** `201` `{"id", "url", "expiry", "usedDefaultExpiry"}` | `400` invalid input (message says why) |
+`401` missing/wrong token | `413` body over 4 KB | `415` not `application/json` |
+`429` too many failed attempts (10 per minute per IP; `Retry-After` is sent) | `503` API disabled or database down.
+
+**Security notes**
+- The token is only accepted in the `Authorization` header (never the URL), is compared in constant time, and is never logged.
+- The endpoint path is *not* a secret to rely on: the token is the protection. A non-default path just cuts scanner noise.
+- **Use HTTPS.** The container speaks plain HTTP, so anyone on the network path can read the token. Put it behind a
+  TLS reverse proxy and set `TRUST_PROXY=1`. On localhost this doesn't matter.
+- To rotate the token, change `API_TOKEN` in `.env` and run `docker compose up -d`.
+- No CORS headers are sent, so pages on other sites can't call it; use it from servers, scripts or curl.
+- URLs are validated by one shared rule (`lib/record.js`) used by the API, `seed.js` and the page's read path.
+
+## Adding records from the command line: `add-record.sh <url> <expiry>`
 Run inside the container: `docker compose exec app ./add-record.sh "<image-url>" <expiry>`
 - `<expiry>` is a duration from the moment you run it: `30s`, `5m`, `2h`, `1h30m`, `1h30m15s`
 - or a datetime: `2026-12-01T18:30:00Z` or `2026-12-01T18:30:00-08:00` (no timezone = UTC)
