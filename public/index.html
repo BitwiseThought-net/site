@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitwise Thought</title>
+<style>
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; background: #000; }
+  body { display: grid; place-items: center; }
+  /* Square stage: every layer is stacked at the same size, as in the XCF canvas. */
+  #logo {
+    position: relative;
+    width: min(92vw, 92vh, 900px);
+    aspect-ratio: 1 / 1;
+  }
+  #logo img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  /* "What's on my mind": the record's image is shown inside the brain.
+     #thought is clipped to the brain's own shape (the alpha of the original Bits1.9 layer),
+     and the Head White layer above it hides anything that spills past the cutout. */
+  #thought {
+    position: absolute;
+    inset: 0;
+    -webkit-mask: url(img/bits.png) center / 100% 100% no-repeat;
+            mask: url(img/bits.png) center / 100% 100% no-repeat;
+  }
+  /* The frame is the brain cutout's bounding box measured along the tilted axes (16 degrees
+     clockwise, like the original digit rows), plus a 12px margin per side so no image edge can
+     land inside the brain: 1146 x 782 px centred at (1570, 1099) on the 3000px canvas. */
+  #thought .frame {
+    position: absolute;
+    left: 52.33%;
+    top: 36.64%;
+    width: 38.2%;
+    height: 26.07%;
+    transform: translate(-50%, -50%) rotate(16deg);
+  }
+  /* cover = the image always fills the whole frame (any aspect ratio), cropping what doesn't fit
+     from the middle outwards. The frame contains the entire brain, so the image's outer edge is
+     never visible in the brain; anything cropped or spilling over is hidden by Head White. */
+  #thought img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+    object-position: center;
+  }
+</style>
+</head>
+<body>
+  <!-- Bottom to top, matching the XCF stack. #bits is the original "Bits1.9" layer; when a current
+       record exists, #thought takes its place, still beneath the white head. -->
+  <div id="logo" role="img" aria-label="Bitwise Thought logo">
+    <img src="img/black-circle.png" alt="">
+    <img id="bits" src="img/bits.png" alt="">
+    <div id="thought" hidden><div class="frame"><img id="thought-img" alt=""></div></div>
+    <img src="img/head.png" alt="">
+    <img src="img/border.png" alt="">
+  </div>
+
+<script>
+(async () => {
+  const bits = document.getElementById("bits");
+  const thought = document.getElementById("thought");
+  const thoughtImg = document.getElementById("thought-img");
+  try {
+    const res = await fetch("/api/logo", { cache: "no-store" });
+    const data = await res.json();
+    if (!data.active) return;               // expired or no record: logo stays as is
+
+    // Load straight into the real <img> (one download), and only swap once it has loaded and
+    // decoded, so a broken or slow link never leaves a blank brain.
+    thoughtImg.decoding = "async";
+    thoughtImg.src = data.url;
+    await thoughtImg.decode();
+    thought.hidden = false;
+    bits.hidden = true;
+  } catch (e) {
+    /* leave the default logo in place */
+  }
+})();
+</script>
+</body>
+</html>

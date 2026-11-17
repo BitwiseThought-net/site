@@ -1,0 +1,62 @@
+# Bitwise Thought logo page
+
+## Run with Docker
+    docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
+    docker compose exec app ./test-teapot.sh          # teapot replaces the bits for 15 seconds
+    docker compose exec app ./add-record.sh "https://example.com/pic.png" 30s   # show any image for 30s
+    docker compose logs -f app
+    docker compose down                   # add -v to also delete the database volume
+
+Runs the app plus a MongoDB 7 container (data kept in the `mongo-data` volume; Mongo is not
+exposed to the host unless you uncomment the `ports` block). To use an external MongoDB instead,
+remove the `mongo` service and `depends_on`, and set `MONGO_URI` on the app.
+
+## Run without Docker
+    npm install
+    MONGO_URI="mongodb://localhost:27017" npm start      # http://localhost:8181
+
+Env vars: MONGO_URI, MONGO_DB (bitwisethought), MONGO_COLLECTION (logo_overrides), PORT (8181).
+
+## Record format (latest `_id` wins)
+    { "url": "https://example.com/bits.png", "expiry": ISODate("2026-12-01T00:00:00Z") }
+
+`expiry` may be a BSON Date or an ISO-8601 string. Test with:
+    node seed.js https://example.com/bits.png 24h
+
+## How the image is shown ("what's on my mind")
+Any image works, at any size or aspect ratio. The page scales it to completely cover the brain
+(object-fit: cover, centred), tilts it 16 degrees clockwise like the original digit rows, and clips
+it to the brain's own shape. The scaling box is the brain cutout's bounding box measured along the
+tilted axes, plus a small margin, so the image's outer edge can never show inside the brain: a
+short, wide image is scaled up until it covers the brain's height and the extra width is cropped,
+and a tall image likewise. Whatever is cropped or overflows is hidden under the white head layer.
+Transparent areas inside an image (e.g. PNG backgrounds) still show black, as they are image content.
+To show the whole image instead (with possible empty bands), change `cover` to `contain` in
+`public/index.html`.
+
+## Adding records: `add-record.sh <url> <expiry>`
+Run inside the container: `docker compose exec app ./add-record.sh "<image-url>" <expiry>`
+- `<expiry>` is a duration from the moment you run it: `30s`, `5m`, `2h`, `1h30m`, `1h30m15s`
+- or a datetime: `2026-12-01T18:30:00Z` or `2026-12-01T18:30:00-08:00` (no timezone = UTC)
+
+Example: the page shows this image for 30 seconds, then reverts to the normal logo (on next load):
+
+    docker compose exec app ./add-record.sh "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Utah_teapot_simple_2.png/1920px-Utah_teapot_simple_2.png" 30s
+
+The record is stored as `{ url, expiry }` with `expiry` as a BSON Date. The newest record always wins.
+Quote the URL so the shell doesn't mangle `&` or `?`. `DRY_RUN=1` previews a record without writing it.
+
+## Test image
+`public/test/teapot.png` (a Utah teapot, unrotated) is served at
+`/test/teapot.png`. Records may use a site-relative path like that as well as a full http(s) URL.
+The page checks the record when it loads, so reload to see a change.
+
+## Notes
+- The browser never talks to MongoDB; /api/logo does, and checks expiry on the server clock.
+- The standard logo is shown if the record is expired, missing, malformed, the DB is down,
+  or the remote image fails to load.
+- Layers were exported from the XCF at 1600px. "Bits1.9 Big" and "Fog" are hidden in the XCF
+  and not used. "BGMask" (black outside the circle) is omitted since the page is black.
+- Caching: static files are cached by browsers for a day (the HTML and `/api/logo` are never cached),
+  so if you replace an image under `public/`, rename it or hard-refresh to see the change.
+- MongoDB is capped at a 0.25 GB cache in `docker-compose.yml`; raise it if you store much more data.

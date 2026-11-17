@@ -1,0 +1,33 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    # This app stores a handful of tiny records; don't let Mongo claim half the host's RAM.
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    volumes:
+      - mongo-data:/data/db
+    # Not published to the host by default. Uncomment to connect with Compass/mongosh:
+    # ports:
+    #   - "127.0.0.1:27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      PORT: 8181
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DB: bitwisethought
+      MONGO_COLLECTION: logo_overrides
+    ports:
+      - "${APP_PORT:-8181}:8181"
+
+volumes:
+  mongo-data:
