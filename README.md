@@ -84,7 +84,7 @@ Run inside the container: `docker compose exec app ./add-record.sh "<image-url>"
 - `<expiry>` is a duration from the moment you run it: `30s`, `5m`, `2h`, `1h30m`, `1h30m15s`
 - or a datetime: `2026-12-01T18:30:00Z` or `2026-12-01T18:30:00-08:00` (no timezone = UTC)
 
-Example: the page shows this image for 30 seconds, then reverts to the normal logo (on next load):
+Example: the page shows this image for 30 seconds, then reverts to the normal logo by itself (see "Auto-refresh at expiry" below):
 
     docker compose exec app ./add-record.sh "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Utah_teapot_simple_2.png/1920px-Utah_teapot_simple_2.png" 30s
 
@@ -94,7 +94,20 @@ Quote the URL so the shell doesn't mangle `&` or `?`. `DRY_RUN=1` previews a rec
 ## Test image
 `public/test/teapot.png` (a Utah teapot, unrotated) is served at
 `/test/teapot.png`. Records may use a site-relative path like that as well as a full http(s) URL.
-The page checks the record when it loads, so reload to see a change.
+Load or reload the page to see a newly added record.
+
+## Auto-refresh at expiry
+While an image is showing, the page schedules a re-check for the moment it expires, then switches back
+to the normal logo, or straight to a newer record if one has been added. No full page reload, no flash.
+- Timing follows the **server's** clock (from the response's `Date` header), so a visitor with a wrong
+  clock still sees the change at the right moment. A small random delay (about 0.25 to 1.25 s) stops
+  many open tabs from hitting the server at the same instant.
+- It re-checks when a sleeping or background tab becomes visible again, and when a page is restored
+  from the back/forward cache.
+- A still-valid image stays up if the server can't be reached briefly; an expired one is removed.
+- Very long expiries are re-checked hourly (browsers can't schedule a timer beyond ~25 days).
+- A newly added record is picked up at the next load, or when the current image expires. The page does not
+  poll while showing the normal logo.
 
 ## Notes
 - The browser never talks to MongoDB; /api/logo does, and checks expiry on the server clock.
