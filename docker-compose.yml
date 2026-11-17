@@ -7,8 +7,9 @@ services:
     volumes:
       - mongo-data:/data/db
     # Not published to the host by default. Uncomment to connect with Compass/mongosh:
-    # ports:
-    #   - "127.0.0.1:27017:27017"
+    ports:
+#      - "127.0.0.1:27018:27017"
+      - "27018:27017"
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
