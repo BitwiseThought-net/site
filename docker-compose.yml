@@ -6,10 +6,8 @@ services:
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - mongo-data:/data/db
-    # Not published to the host by default. Uncomment to connect with Compass/mongosh:
     ports:
-#      - "127.0.0.1:27018:27017"
-      - "27018:27017"
+      - "127.0.0.1:27018:27017"
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
@@ -22,6 +20,11 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
+    # Settings and secrets (API_TOKEN, API_ENDPOINT, DEFAULT_EXPIRY): copy .env.example to .env.
+    # The file is optional so the stack still starts without it (the records API stays disabled).
+    env_file:
+      - path: .env
+        required: false
     environment:
       PORT: 8181
       MONGO_URI: mongodb://mongo:27017

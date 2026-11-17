@@ -8,6 +8,7 @@ COPY package.json ./
 RUN npm install --omit=dev && npm cache clean --force
 
 COPY server.js seed.js scripts/test-image.sh scripts/add-record.sh ./
+COPY lib ./lib
 COPY public ./public
 RUN sed -i "s/\r$//" test-image.sh add-record.sh && chmod +x test-image.sh add-record.sh
 
