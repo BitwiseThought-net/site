@@ -14,7 +14,8 @@ services:
       timeout: 5s
       retries: 10
 
-  app:
+  bitwisethought-net:
+#  app:
     build: .
     restart: unless-stopped
     depends_on:
