@@ -46,6 +46,9 @@ Copy the template once, then edit it (`.env` is git-ignored and never copied int
 | `API_ENDPOINT`   | `/api/records`  | path of the POST endpoint. Letters, digits and `. _ ~ - /` only; may not be `/` or `/api/logo`. An invalid value stops the server at startup with a clear message. |
 | `API_TOKEN`      | *(empty)*       | secret bearer token, at least 32 characters (`openssl rand -hex 32`). The endpoint is disabled (503) until it is set. |
 | `DEFAULT_EXPIRY` | `24h`           | expiry used when a request has none: `30s`, `5m`, `2h`, `1h30m` |
+| `PLEX_WEBHOOK`   | `on`            | `off` disables the Plex webhook. Its secret URL needs no setup: the app generates it (see below) |
+| `PUBLIC_URL`     | *(unset)*       | your site's address, e.g. `https://bitwisethought.net`, so the logged Plex URL is complete |
+| `PLEX_ACCOUNT`   | *(owner only)*  | show only this Plex account's plays (case-insensitive name) |
 | `TRUST_PROXY`    | *(unset)*       | number of reverse proxies in front of the app (e.g. `1`), so rate limiting sees real client IPs |
 | `APP_PORT`       | `8181`          | host port (read by docker compose) |
 
@@ -78,6 +81,53 @@ Unknown fields are rejected (so a typo like `expires` can't silently use the def
 - To rotate the token, change `API_TOKEN` in `.env` and run `docker compose up -d`.
 - No CORS headers are sent, so pages on other sites can't call it; use it from servers, scripts or curl.
 - URLs are validated by one shared rule (`lib/record.js`) used by the API, `seed.js` and the page's read path.
+
+## Plex "now playing" webhook
+Shows the thumbnail of what you are watching in the brain, for the time left in the episode or movie.
+Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, ideally over HTTPS.
+
+**Setup: there is nothing to generate or configure.**
+1. `docker compose up -d --build`. On first start the app creates a random secret webhook URL, stores it in
+   MongoDB (so it survives restarts and rebuilds) and prints it in the container log:
+
+       docker compose logs app | grep "Plex webhook"
+       Plex webhook URL (keep it secret): https://bitwisethought.net/hooks/plex/<32 random hex characters>
+
+   Set `PUBLIC_URL=https://bitwisethought.net` in `.env` so the logged URL is complete (otherwise it shows
+   `https://<your-site>/hooks/plex/...`; just substitute your address).
+2. In Plex (web app): *Settings > Webhooks > Add Webhook*, and paste that URL.
+
+**Finding or replacing the URL later**
+
+    docker compose exec app npm run plex-url        # print the current URL (creates one if missing)
+    docker compose exec app npm run plex-rotate     # generate a new one, e.g. if it leaked
+    docker compose restart app                      # needed after a rotate; then update Plex with the new URL
+
+(If `npm run` is unavailable, `docker compose exec app node lib/plex-webhook-cli.js show` does the same.)
+`docker compose down -v` deletes the database volume, and with it the URL; a new one is generated next start.
+
+**What it does**
+- Plex sends `multipart/form-data`: a `payload` field (JSON) and the thumbnail as a file (`thumb.jpg`).
+- Only `media.play` and `media.resume` act; every other event (pause, stop, scrobble, library.new ...) is
+  acknowledged with 200 and ignored. Plays by other accounts are ignored (default: owner only; or set
+  `PLEX_ACCOUNT`).
+- The image is checked by its content (JPEG or PNG, up to 2 MB; the filename and Content-Type are not trusted),
+  stored in MongoDB (collection `plex_thumbs`, deleted automatically after 7 days) and served at
+  `/thumb/<random id>`.
+- A normal record `{url: "/thumb/<id>", expiry}` is then written, so the page works exactly as for any other image.
+- Shown for `duration - viewOffset` (time left), at least 10 seconds and at most 12 hours. If Plex sends no
+  duration, `DEFAULT_EXPIRY` is used.
+- A new play replaces the current image: the page switches at the current image's expiry or on the next load
+  (there is deliberately no polling; see `FUTURE_IDEAS.md`).
+- `PLEX_WEBHOOK=off` removes the webhook and `/thumb/` routes entirely and generates nothing.
+
+**Security notes**
+- The random path is the credential (128 bits; Plex cannot send a token). Anyone who has the URL can post
+  thumbnails, so keep it private and serve the site over HTTPS. It appears in the container log by design, and in
+  reverse-proxy access logs, so treat those logs as sensitive. Rotate it if it leaks.
+- A wrong or missing path is a plain 404, and the webhook is capped at 30 requests per minute in total as a backstop.
+- The server never fetches anything from Plex or from the thumbnail's metadata paths; it only stores the uploaded file.
+- `/thumb/<id>` is public (the page needs it) but unguessable (128-bit random id).
 
 ## Adding records from the command line: `add-record.sh <url> <expiry>`
 Run inside the container: `docker compose exec app ./add-record.sh "<image-url>" <expiry>`
