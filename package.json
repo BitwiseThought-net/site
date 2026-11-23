@@ -5,8 +5,8 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "plex-url": "node lib/plex-webhook-cli.js show",
-    "plex-rotate": "node lib/plex-webhook-cli.js rotate"
+    "plex-url": "node endpoints/hooks/plex.js show",
+    "plex-rotate": "node endpoints/hooks/plex.js rotate"
   },
   "dependencies": {
     "express": "^4.21.2",

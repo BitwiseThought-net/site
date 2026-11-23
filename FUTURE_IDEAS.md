@@ -15,7 +15,7 @@ model if you extend either.
 
 ### Why it is being considered
 
-The page is meant to show "what's on my mind". With the Plex webhook (the auto-generated secret path, see `lib/plex-secret.js`), a
+The page is meant to show "what's on my mind". With the Plex webhook (the auto-generated secret path, see `endpoints/hooks/plex.js`), a
 thumbnail is shown for the remaining runtime of whatever is playing. Today the page only notices a
 change at certain moments, so:
 
@@ -39,7 +39,7 @@ implemented, the same code lives in `public/app.js`):
   and on `pageshow` with `persisted`.
 - **When the default logo is showing, nothing is scheduled: no polling at all.**
 
-Server (`server.js`): `GET /api/logo` does one indexed `find().sort({_id:-1}).limit(1)` per request and
+Server (`endpoints/logo.js`, loaded by `server.js` through `lib/endpoints.js`): `GET /api/logo` does one indexed `find().sort({_id:-1}).limit(1)` per request and
 answers `Cache-Control: no-store`. "Latest record" = highest `_id`. Records are `{url, expiry, ...}`
 where `url` is an http(s) URL or a site path such as `/thumb/<32 hex>`. The Plex handler ignores every
 event except `media.play` and `media.resume` and always answers 200 for ignored events.
@@ -72,19 +72,20 @@ Cost model: N open tabs x 2 requests/minute. Each request is one indexed single-
 
 #### B. Server-side cache for `/api/logo` (needed if polling is added)
 
-Add a short in-memory cache (1 to 2 seconds) of the latest-record lookup in `server.js`, with in-flight
+Add a short in-memory cache (1 to 2 seconds) of the latest-record lookup in `endpoints/logo.js`, with in-flight
 de-duplication, so many tabs polling do not each hit MongoDB. Keep `Cache-Control: no-store` on the
 response. Always evaluate expiry per request against the current time (cache the document, not the
-`active` verdict). Invalidate the cache inside the two write paths (`POST <API_ENDPOINT>` and the Plex
-handler) so new records appear immediately.
+`active` verdict). Invalidate the cache inside the two write paths (`endpoints/records.js` and
+`endpoints/hooks/plex.js`) so new records appear immediately. Endpoint files are isolated from each other, so
+share the cache through a small module in `lib/` (or a hook on `ctx`) rather than by requiring one endpoint from another.
 
 #### C. Plex `media.stop` (and optionally `media.pause`)
 
 - `media.stop`: insert a "clearing" record so the latest record is already expired:
   `{ url: "/img/bits.png", expiry: new Date(), createdAt, source: "plex", title, plexRatingKey,
   plexPlayerUuid }`. No read-side change is needed because an expired latest record already yields
-  `{active:false}`. Add `media.stop` to the accepted events in `lib/plex.js` (`PLAY_EVENTS` is the
-  allow-list) and give it its own branch in the handler in `server.js`; it needs no thumbnail.
+  `{active:false}`. Add `media.stop` to the accepted events in `endpoints/hooks/plex.js` (`PLAY_EVENTS` is the
+  allow-list) and give it its own branch in that file's webhook handler; it needs no thumbnail.
 - **Ordering hazard (important):** Plex webhooks can arrive late, out of order or be retried. Because
   the latest `_id` wins, a delayed `media.stop` for episode A must not clear episode B that started
   afterwards. Make the clear conditional ("compare and clear"): store `Metadata.ratingKey` and
@@ -101,14 +102,14 @@ handler) so new records appear immediately.
 - Do not make the server fetch, proxy or process remote images (owner decision in `SECURITY_REVIEW.md`).
   Plex thumbnails are *uploaded to* the server and are the only stored images.
 - Do not log secrets. The one deliberate exception is the Plex webhook URL: the owner wants it printed at startup and
-  by `npm run plex-url` (`lib/plex-secret.js`, `lib/plex-webhook-cli.js`); never print it anywhere else (request logs,
+  by `npm run plex-url` (both live in `endpoints/hooks/plex.js`); never print it anywhere else (request logs,
   error messages).
 - Keep one shared URL rule (`lib/record.js` `normalizeUrl`) for the API, `seed.js`, the Plex handler
   and the page's read path.
 - Stay compatible with the strict CSP proposed in `SECURITY_REVIEW.md` F3 (`script-src 'self'`, `connect-src 'self'`,
   `img-src 'self' https:`): no inline handlers, no third-party scripts, no cross-origin requests. Plex thumbnails are
   same-origin (`/thumb/<id>`), so they already fit.
-- Express 4: wrap async handlers with the existing `safe(...)` helper so thrown errors become a JSON
+- Express 4: wrap async handlers with the existing `ctx.util.safe(...)` helper so thrown errors become a JSON
   500 instead of crashing the process.
 
 ### Alternatives considered
@@ -126,7 +127,7 @@ handler) so new records appear immediately.
   ignored; polling stops while hidden and resumes on visible; no image re-download when the URL is
   unchanged; back-off on errors; no request storm when the server's answer contradicts its own clock.
 - **Real browser:** `npm i @sparticuz/chromium puppeteer-core` provides a headless Chromium that runs
-  in a plain Linux container. Run the real `server.js` with the `mongodb` module stubbed by an
+  in a plain Linux container. Run the real `server.js` (it loads everything in `endpoints/`) with the `mongodb` module stubbed by an
   in-memory store (patch `Module._load`), post records (or a multipart Plex webhook) with real timers,
   and assert on `#thought`, `#bits` and `#thought-img` plus a marker set on `window` to prove no page
   reload happened.

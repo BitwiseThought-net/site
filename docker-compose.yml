@@ -15,7 +15,6 @@ services:
       retries: 10
 
   bitwisethought-net:
-#  app:
     build: .
     restart: unless-stopped
     depends_on:
