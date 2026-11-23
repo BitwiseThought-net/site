@@ -2,8 +2,8 @@
 
 ## Run with Docker
     docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
-    docker compose exec app ./test-image.sh          # teapot replaces the bits for 15 seconds
-    docker compose exec app ./add-record.sh "https://example.com/pic.png" 30s   # show any image for 30s
+    docker compose exec bitwisethought-net ./test-image.sh          # teapot replaces the bits for 15 seconds
+    docker compose exec bitwisethought-net ./add-record.sh "https://example.com/pic.png" 30s   # show any image for 30s
     docker compose logs -f app
     docker compose down                   # add -v to also delete the database volume
 
@@ -136,11 +136,11 @@ Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, 
 
 **Finding or replacing the URL later**
 
-    docker compose exec app npm run plex-url        # print the current URL (creates one if missing)
-    docker compose exec app npm run plex-rotate     # generate a new one, e.g. if it leaked
+    docker compose exec bitwisethought-net npm run plex-url        # print the current URL (creates one if missing)
+    docker compose exec bitwisethought-net npm run plex-rotate     # generate a new one, e.g. if it leaked
     docker compose restart app                      # needed after a rotate; then update Plex with the new URL
 
-(If `npm run` is unavailable, `docker compose exec app node endpoints/hooks/plex.js show` does the same.)
+(If `npm run` is unavailable, `docker compose exec bitwisethought-net node endpoints/hooks/plex.js show` does the same.)
 `docker compose down -v` deletes the database volume, and with it the URL; a new one is generated next start.
 
 **What it does**
@@ -169,13 +169,13 @@ Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, 
 - `/thumb/<id>` is public (the page needs it) but unguessable (128-bit random id).
 
 ## Adding records from the command line: `add-record.sh <url> <expiry>`
-Run inside the container: `docker compose exec app ./add-record.sh "<image-url>" <expiry>`
+Run inside the container: `docker compose exec bitwisethought-net ./add-record.sh "<image-url>" <expiry>`
 - `<expiry>` is a duration from the moment you run it: `30s`, `5m`, `2h`, `1h30m`, `1h30m15s`
 - or a datetime: `2026-12-01T18:30:00Z` or `2026-12-01T18:30:00-08:00` (no timezone = UTC)
 
 Example: the page shows this image for 30 seconds, then reverts to the normal logo by itself (see "Auto-refresh at expiry" below):
 
-    docker compose exec app ./add-record.sh "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Utah_teapot_simple_2.png/1920px-Utah_teapot_simple_2.png" 30s
+    docker compose exec bitwisethought-net ./add-record.sh "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Utah_teapot_simple_2.png/1920px-Utah_teapot_simple_2.png" 30s
 
 The record is stored as `{ url, expiry }` with `expiry` as a BSON Date. The newest unexpired record is shown.
 Quote the URL so the shell doesn't mangle `&` or `?`. `DRY_RUN=1` previews a record without writing it.

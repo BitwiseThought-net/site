@@ -12,8 +12,8 @@
 // PUBLIC_URL makes the logged URL complete.
 //
 // Command line (same file; works only while this file is enabled):
-//   docker compose exec app node endpoints/hooks/plex.js show      print the webhook URL
-//   docker compose exec app node endpoints/hooks/plex.js rotate    replace it (then restart the app)
+//   docker compose exec bitwisethought-net node endpoints/hooks/plex.js show      print the webhook URL
+//   docker compose exec bitwisethought-net node endpoints/hooks/plex.js rotate    replace it (then restart the app)
 //   (shortcuts:  npm run plex-url   /   npm run plex-rotate)
 //
 // To switch this feature off without touching any other file: rename it to plex.js.disabled.

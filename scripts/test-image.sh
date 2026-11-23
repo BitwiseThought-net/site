@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Adds a MongoDB record that swaps the logo's bits layer for the test teapot,
 # expiring 15 seconds from now.
-#   docker compose exec app ./test-teapot.sh
+#   docker compose exec bitwisethought-net ./test-teapot.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
