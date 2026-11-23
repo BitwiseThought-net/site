@@ -110,7 +110,7 @@ app:
 
 - The app does not write to disk. If something needs a writable path, add `tmpfs: [/tmp]`.
 - Docker-published ports bypass `ufw` and similar host firewalls, so bind to `127.0.0.1` when a reverse proxy sits in front.
-- Verify: the app starts and serves pages. `docker compose exec app touch /x` fails.
+- Verify: the app starts and serves pages. `docker compose exec bitwisethought-net touch /x` fails.
 
 ### F6 (informational): `safeUrl()` can be bypassed
 
@@ -138,7 +138,7 @@ function safeUrl(value) {
 
 - Location: `public/test/teapot.png`, `test-teapot.sh`, `add-record.sh`, `seed.js`, `apk add bash` in the Dockerfile.
 - Problem: the teapot image is publicly reachable, and admin tooling plus bash are present in the runtime image. Anyone with code execution in the container already has DB access, so this is not a new capability. It is extra surface.
-- Fix (optional): exclude `public/test/` and `test-teapot.sh` from production builds. If the scripts are converted to `sh`, `apk add bash` can be removed. `add-record.sh` and `seed.js` can stay if `docker compose exec app ./add-record.sh` remains the workflow.
+- Fix (optional): exclude `public/test/` and `test-teapot.sh` from production builds. If the scripts are converted to `sh`, `apk add bash` can be removed. `add-record.sh` and `seed.js` can stay if `docker compose exec bitwisethought-net ./add-record.sh` remains the workflow.
 
 ### F8 (privacy only): Referer leaks to the image host
 
