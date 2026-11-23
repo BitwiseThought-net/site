@@ -70,7 +70,7 @@ client
     const ctx = {
       db,
       collection: (name) => db.collection(name),
-      records: () => db.collection(COLLECTION), // the collection the page reads its latest record from
+      records: () => db.collection(COLLECTION), // the collection the page reads its records from
       config: { defaultExpiry: DEFAULT_EXPIRY, defaultExpiryMs, publicUrl: publicUrl.url },
       util: { ...record, safe, jsonErrorHandler },
       fatal: (message) => Object.assign(new Error(message), { fatal: true }),

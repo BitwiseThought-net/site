@@ -48,11 +48,18 @@ off from `.env` (`PLEX_WEBHOOK=off` does this for Plex). With Docker the folder 
 adding, removing or renaming a file needs `docker compose up -d --build` (or bind-mount `./endpoints` into `/app/endpoints`
 and `docker compose restart app`). See `endpoints/README.md` for how to write an endpoint file.
 
-## Record format (latest `_id` wins)
+## Record format, and which record the page shows
     { "url": "https://example.com/bits.png", "expiry": ISODate("2026-12-01T00:00:00Z") }
 
 `expiry` may be a BSON Date or an ISO-8601 string. Test with:
     node seed.js https://example.com/bits.png 24h
+
+**The page shows the newest record that has not expired.** Expired records are skipped, so records stack up like
+layers: push an image with a 24 hour expiry, then let Plex start a show (25 minutes), and the page shows the show;
+when the show's record expires the image you pushed shows again (it is still unexpired), and only when every record
+has expired do you get the normal bits-lines logo. A newer record always takes priority over an older one while it
+is live, whether it expires sooner or later. Records whose URL fails validation are skipped as well, never allowed
+to hide an older good one. (If you want to cancel an image early, set that record's `expiry` to a past date.)
 
 ## How the image is shown ("what's on my mind")
 Any image works, at any size or aspect ratio. The page scales it to completely cover the brain
@@ -83,7 +90,7 @@ Copy the template once, then edit it (`.env` is git-ignored and never copied int
 | `APP_PORT`       | `8181`          | host port (read by docker compose) |
 
 ## REST API: `POST <API_ENDPOINT>`
-Adds a record from anywhere (scripts, shortcuts, other services). The newest record is what the page shows.
+Adds a record from anywhere (scripts, shortcuts, other services). The page shows the newest record that has not expired (see above).
 
     curl -X POST http://localhost:8181/api/records \
       -H "Authorization: Bearer $API_TOKEN" \
@@ -147,8 +154,10 @@ Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, 
 - A normal record `{url: "/thumb/<id>", expiry}` is then written, so the page works exactly as for any other image.
 - Shown for `duration - viewOffset` (time left), at least 10 seconds and at most 12 hours. If Plex sends no
   duration, `DEFAULT_EXPIRY` is used.
-- A new play replaces the current image: the page switches at the current image's expiry or on the next load
-  (there is deliberately no polling; see `FUTURE_IDEAS.md`).
+- A new play takes priority over any older record while it is live. When it expires, the page falls back to the
+  next newest unexpired record (for example an image you pushed with a longer expiry), or to the bits lines if there
+  is none. An already-open page notices at the current image's expiry or on the next load (there is deliberately no
+  polling; see `FUTURE_IDEAS.md`).
 - `PLEX_WEBHOOK=off` removes the webhook and `/thumb/` routes entirely and generates nothing.
 
 **Security notes**
@@ -168,7 +177,7 @@ Example: the page shows this image for 30 seconds, then reverts to the normal lo
 
     docker compose exec app ./add-record.sh "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Utah_teapot_simple_2.png/1920px-Utah_teapot_simple_2.png" 30s
 
-The record is stored as `{ url, expiry }` with `expiry` as a BSON Date. The newest record always wins.
+The record is stored as `{ url, expiry }` with `expiry` as a BSON Date. The newest unexpired record is shown.
 Quote the URL so the shell doesn't mangle `&` or `?`. `DRY_RUN=1` previews a record without writing it.
 
 ## Test image
@@ -178,7 +187,7 @@ Load or reload the page to see a newly added record.
 
 ## Auto-refresh at expiry
 While an image is showing, the page schedules a re-check for the moment it expires, then switches back
-to the normal logo, or straight to a newer record if one has been added. No full page reload, no flash.
+to whichever record is now the newest unexpired one (an older image that is still live, or a newly added record), or to the normal logo if all have expired. No full page reload, no flash.
 - Timing follows the **server's** clock (from the response's `Date` header), so a visitor with a wrong
   clock still sees the change at the right moment. A small random delay (about 0.25 to 1.25 s) stops
   many open tabs from hitting the server at the same instant.

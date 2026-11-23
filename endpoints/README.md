@@ -42,7 +42,7 @@ module.exports = {
 |----------|---------|
 | `ctx.db` | the MongoDB database |
 | `ctx.collection(name)` | a collection in it |
-| `ctx.records()` | the records collection the page reads its latest record from |
+| `ctx.records()` | the records collection the page reads from (it shows the newest unexpired record) |
 | `ctx.config` | `defaultExpiry` (text), `defaultExpiryMs`, `publicUrl` (from `.env`; may be empty) |
 | `ctx.util` | `safe(handler)` wraps async handlers so a throw becomes a JSON 500; `jsonErrorHandler`; `parseDuration`, `parseExpiry`, `normalizeUrl` (the shared record validation, `lib/record.js`) |
 | `ctx.fatal(message)` | `throw ctx.fatal("...")` stops the whole server with that message (use for a configuration mistake) |

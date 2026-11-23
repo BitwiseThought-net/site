@@ -39,8 +39,11 @@ implemented, the same code lives in `public/app.js`):
   and on `pageshow` with `persisted`.
 - **When the default logo is showing, nothing is scheduled: no polling at all.**
 
-Server (`endpoints/logo.js`, loaded by `server.js` through `lib/endpoints.js`): `GET /api/logo` does one indexed `find().sort({_id:-1}).limit(1)` per request and
-answers `Cache-Control: no-store`. "Latest record" = highest `_id`. Records are `{url, expiry, ...}`
+Server (`endpoints/logo.js`, loaded by `server.js` through `lib/endpoints.js`): `GET /api/logo` runs one query per
+request (`expiry > now`, plus string-typed expiries checked in code, sorted by `_id` descending; index on `expiry`) and
+answers `Cache-Control: no-store`. **The record shown is the newest record that has not expired**: expired and
+unusable (bad URL) records are skipped, so an older, longer-lived record resurfaces when a newer one expires, and the
+default logo appears only when every record has expired. Records are `{url, expiry, ...}`
 where `url` is an http(s) URL or a site path such as `/thumb/<32 hex>`. The Plex handler ignores every
 event except `media.play` and `media.resume` and always answers 200 for ignored events.
 
@@ -75,26 +78,30 @@ Cost model: N open tabs x 2 requests/minute. Each request is one indexed single-
 Add a short in-memory cache (1 to 2 seconds) of the latest-record lookup in `endpoints/logo.js`, with in-flight
 de-duplication, so many tabs polling do not each hit MongoDB. Keep `Cache-Control: no-store` on the
 response. Always evaluate expiry per request against the current time (cache the document, not the
-`active` verdict). Invalidate the cache inside the two write paths (`endpoints/records.js` and
-`endpoints/hooks/plex.js`) so new records appear immediately. Endpoint files are isolated from each other, so
+`active` verdict). Invalidate the cache inside the two write paths (`endpoints/records.js`,
+`endpoints/hooks/plex.js`, and any record expiry update) so new records appear immediately. Endpoint files are isolated from each other, so
 share the cache through a small module in `lib/` (or a hook on `ctx`) rather than by requiring one endpoint from another.
 
 #### C. Plex `media.stop` (and optionally `media.pause`)
 
-- `media.stop`: insert a "clearing" record so the latest record is already expired:
-  `{ url: "/img/bits.png", expiry: new Date(), createdAt, source: "plex", title, plexRatingKey,
-  plexPlayerUuid }`. No read-side change is needed because an expired latest record already yields
-  `{active:false}`. Add `media.stop` to the accepted events in `endpoints/hooks/plex.js` (`PLAY_EVENTS` is the
-  allow-list) and give it its own branch in that file's webhook handler; it needs no thumbnail.
-- **Ordering hazard (important):** Plex webhooks can arrive late, out of order or be retried. Because
-  the latest `_id` wins, a delayed `media.stop` for episode A must not clear episode B that started
-  afterwards. Make the clear conditional ("compare and clear"): store `Metadata.ratingKey` and
-  `Player.uuid` on every Plex-originated record, and only write the clearing record if the current
-  latest record has the same `source: "plex"`, `ratingKey` and `Player.uuid` as the stop event.
-- `media.pause`: choices are (a) ignore, as now; (b) shorten the current record's visibility to a grace
-  period (e.g. `PLEX_PAUSE_GRACE=15m`) by inserting a record with the same `url` and `expiry = now +
-  grace`, which `media.resume` then replaces using `duration - viewOffset`. Option (a) is simplest.
-- Several players at once (`Player.uuid` differs): "latest event wins" is acceptable; document it.
+- `media.stop`: **expire the record that play created**, i.e. `updateOne({_id: <that record>}, {$set: {expiry:
+  new Date()}})`. Do NOT insert an already-expired "clearing" record: because the page shows the newest
+  *unexpired* record, an expired tombstone would hide nothing and an older live record would keep showing.
+  Expiring the Plex record itself is the correct clear: the page then falls back to the next newest unexpired
+  record (for example an image the owner pushed earlier) or the bits lines. Find the record by storing
+  `Metadata.ratingKey`, `Player.uuid` and the thumbnail id on every Plex-originated record when it is created
+  (today only `source: "plex"` and `title` are stored). Add `media.stop` to the accepted events in
+  `endpoints/hooks/plex.js` (`PLAY_EVENTS` is the allow-list) and give it its own branch in that file's webhook
+  handler; it needs no thumbnail.
+- **Ordering hazard:** Plex webhooks can arrive late, out of order or be retried. Because the stop targets the
+  record created for that exact play (match `source: "plex"`, `ratingKey` and `Player.uuid`, newest unexpired
+  match), a delayed `media.stop` for episode A cannot touch episode B's record. If no matching unexpired record
+  exists, do nothing and answer 200.
+- `media.pause`: choices are (a) ignore, as now; (b) shorten that play's record to a grace period (e.g.
+  `PLEX_PAUSE_GRACE=15m`) with `$set: {expiry: now + grace}`; `media.resume` then writes a new record using
+  `duration - viewOffset`. Option (a) is simplest.
+- Several players at once (`Player.uuid` differs): each play has its own record, the newest unexpired one is shown,
+  and stopping one falls back to the other. Document this.
 
 ### Constraints to respect
 
