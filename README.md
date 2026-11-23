@@ -18,6 +18,36 @@ remove the `mongo` service and `depends_on`, and set `MONGO_URI` on the app.
 Env vars: MONGO_URI, MONGO_DB (bitwisethought), MONGO_COLLECTION (logo_overrides), PORT (8181), plus the
 records-API settings in `.env` (API_ENDPOINT, API_TOKEN, DEFAULT_EXPIRY, TRUST_PROXY; see below).
 
+## Endpoints: one file each, loaded automatically
+`server.js` only does the generic work (settings, static files, the database connection, error handling). Every
+endpoint lives in its own file under `endpoints/`, and `server.js` never names them: it hands the folder to
+`lib/endpoints.js`, which loads whatever it finds.
+
+| file | endpoint |
+|------|----------|
+| `endpoints/logo.js` | `GET /api/logo`, what the page should show right now |
+| `endpoints/records.js` | `POST <API_ENDPOINT>`, add a record with a bearer token |
+| `endpoints/hooks/plex.js` | the Plex webhook, `GET /thumb/<id>`, the generated secret path and the `plex-url` / `plex-rotate` command line, all in that one file |
+
+**Add** an endpoint: drop a `*.js` file into `endpoints/` (subfolders are fine, e.g. `endpoints/hooks/`).
+**Remove** it: delete the file. **Disable** it: rename it so it no longer ends in `.js`, for example
+`plex.js` to `plex.js.disabled` (any other ending such as `.bak` or `.txt` also works, and `.disabled` files are
+listed at startup so you can see them). Rename it back to enable it again. Names starting with `_` or `.` are ignored,
+so `_helpers.js` can hold shared code. Files load in alphabetical order (prefix `10-`, `20-` to control it).
+
+The startup log lists what was found:
+
+    Endpoints (endpoints/):
+      disabled hooks/plex.js.disabled - renamed to .disabled
+      loaded   logo.js (1 route)
+      loaded   records.js (1 route)
+
+A file that fails to load, throws while registering, or claims a route another file already serves is reported
+(`failed ... - reason`) and skipped; the site and the other endpoints keep running. A file can also switch itself
+off from `.env` (`PLEX_WEBHOOK=off` does this for Plex). With Docker the folder is copied into the image, so
+adding, removing or renaming a file needs `docker compose up -d --build` (or bind-mount `./endpoints` into `/app/endpoints`
+and `docker compose restart app`). See `endpoints/README.md` for how to write an endpoint file.
+
 ## Record format (latest `_id` wins)
     { "url": "https://example.com/bits.png", "expiry": ISODate("2026-12-01T00:00:00Z") }
 
@@ -103,7 +133,7 @@ Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, 
     docker compose exec app npm run plex-rotate     # generate a new one, e.g. if it leaked
     docker compose restart app                      # needed after a rotate; then update Plex with the new URL
 
-(If `npm run` is unavailable, `docker compose exec app node lib/plex-webhook-cli.js show` does the same.)
+(If `npm run` is unavailable, `docker compose exec app node endpoints/hooks/plex.js show` does the same.)
 `docker compose down -v` deletes the database volume, and with it the URL; a new one is generated next start.
 
 **What it does**
