@@ -233,7 +233,7 @@ module.exports = {
     } catch (err) {
       console.warn("Could not create the thumbnail expiry index:", err.message);
     }
-    // Printed on every start so it is always findable:  docker compose logs app | grep "Plex webhook"
+    // Printed on every start so it is always findable:  docker compose logs bitwisethought-net | grep "Plex webhook"
     console.log(`Plex webhook URL (keep it secret): ${ctx.config.publicUrl || "https://<your-site>"}${webhookPath}`);
   },
 
@@ -262,7 +262,7 @@ if (require.main === module) {
     console.log(`${publicUrl || "https://<your-site>"}${webhookPath}`);
     if (!publicUrl) console.error("(Set PUBLIC_URL in .env, e.g. https://bitwisethought.net, to print the full address.)");
     if (cmd === "rotate") {
-      console.error("New path stored. Restart the app to start using it:  docker compose restart app");
+      console.error("New path stored. Restart the app to start using it:  docker compose restart bitwisethought-net");
       console.error("Then update the URL in Plex (Settings > Webhooks). The old URL stops working after the restart.");
     }
     await client.close();

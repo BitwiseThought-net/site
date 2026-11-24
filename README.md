@@ -4,7 +4,7 @@
     docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
     docker compose exec bitwisethought-net ./test-image.sh          # teapot replaces the bits for 15 seconds
     docker compose exec bitwisethought-net ./add-record.sh "https://example.com/pic.png" 30s   # show any image for 30s
-    docker compose logs -f app
+    docker compose logs -f bitwisethought-net
     docker compose down                   # add -v to also delete the database volume
 
 Runs the app plus a MongoDB 7 container (data kept in the `mongo-data` volume; Mongo is not
@@ -46,7 +46,7 @@ A file that fails to load, throws while registering, or claims a route another f
 (`failed ... - reason`) and skipped; the site and the other endpoints keep running. A file can also switch itself
 off from `.env` (`PLEX_WEBHOOK=off` does this for Plex). With Docker the folder is copied into the image, so
 adding, removing or renaming a file needs `docker compose up -d --build` (or bind-mount `./endpoints` into `/app/endpoints`
-and `docker compose restart app`). See `endpoints/README.md` for how to write an endpoint file.
+and `docker compose restart bitwisethought-net`). See `endpoints/README.md` for how to write an endpoint file.
 
 ## Record format, and which record the page shows
     { "url": "https://example.com/bits.png", "expiry": ISODate("2026-12-01T00:00:00Z") }
@@ -60,6 +60,14 @@ when the show's record expires the image you pushed shows again (it is still une
 has expired do you get the normal bits-lines logo. A newer record always takes priority over an older one while it
 is live, whether it expires sooner or later. Records whose URL fails validation are skipped as well, never allowed
 to hide an older good one. (If you want to cancel an image early, set that record's `expiry` to a past date.)
+
+**Hover label.** Moving the mouse over the visible brain shows the record's `title` in a small label. The default
+bits-lines logo never has one, and neither does a record without a title. Plex records get a title automatically
+("Show - Episode"); records added through the API or `add-record.sh` do not carry a title at the moment, so they show
+no label. Only the visible brain counts: not the head, the circle, or the part of the brain tucked under the head.
+Touch screens have no hover, so they get no label (screen readers get the title through the logo's `aria-label`). The
+server cleans titles (control and text-direction characters become spaces, 200 characters at most) and the page
+shows them as plain text, never as HTML.
 
 ## How the image is shown ("what's on my mind")
 Any image works, at any size or aspect ratio. The page scales it to completely cover the brain
@@ -127,7 +135,7 @@ Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, 
 1. `docker compose up -d --build`. On first start the app creates a random secret webhook URL, stores it in
    MongoDB (so it survives restarts and rebuilds) and prints it in the container log:
 
-       docker compose logs app | grep "Plex webhook"
+       docker compose logs bitwisethought-net | grep "Plex webhook"
        Plex webhook URL (keep it secret): https://bitwisethought.net/hooks/plex/<32 random hex characters>
 
    Set `PUBLIC_URL=https://bitwisethought.net` in `.env` so the logged URL is complete (otherwise it shows
@@ -138,7 +146,7 @@ Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, 
 
     docker compose exec bitwisethought-net npm run plex-url        # print the current URL (creates one if missing)
     docker compose exec bitwisethought-net npm run plex-rotate     # generate a new one, e.g. if it leaked
-    docker compose restart app                      # needed after a rotate; then update Plex with the new URL
+    docker compose restart bitwisethought-net                      # needed after a rotate; then update Plex with the new URL
 
 (If `npm run` is unavailable, `docker compose exec bitwisethought-net node endpoints/hooks/plex.js show` does the same.)
 `docker compose down -v` deletes the database volume, and with it the URL; a new one is generated next start.
