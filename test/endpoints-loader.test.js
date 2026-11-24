@@ -83,6 +83,28 @@ describe("which files are endpoints", () => {
     assert.deepEqual(discover(dir), [{ rel: "ok.js", kind: "endpoint" }]);
   });
 
+  it("never loads test files, so an endpoint's tests can sit in its own folder", async () => {
+    const throws = "throw new Error('a test file must not be loaded as an endpoint');";
+    const dir = makeDir({
+      "hooks/demo/demo.js": serving("/demo"),
+      "hooks/demo/demo.test.js": throws,
+      "hooks/demo/settings.test.js": throws,
+      "logo.test.js": throws,
+      "deep/er/thing.test.js": throws,
+    });
+    assert.deepEqual(discover(dir), [{ rel: "hooks/demo/demo.js", kind: "endpoint" }]);
+    const { results, get, stop } = await load({ "hooks/demo/demo.js": serving("/demo"), "hooks/demo/demo.test.js": throws });
+    try {
+      assert.deepEqual(results.map((r) => r.rel), ["hooks/demo/demo.js"]);
+      assert.equal((await get("/demo")).text, "/demo");
+    } finally { await stop(); }
+  });
+
+  it("a whole folder whose name starts with _ is switched off, tests and all", async () => {
+    const dir = makeDir({ "hooks/_demo/demo.js": "throw new Error('must not be loaded');", "hooks/live/live.js": serving("/live") });
+    assert.deepEqual(discover(dir), [{ rel: "hooks/live/live.js", kind: "endpoint" }]);
+  });
+
   it("lists a file renamed to .disabled but never loads it", async () => {
     const dir = makeDir({ "a.js": serving("/a"), "plex.js.disabled": "throw new Error('must not be loaded');" });
     assert.deepEqual(discover(dir), [

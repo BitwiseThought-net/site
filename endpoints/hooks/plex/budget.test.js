@@ -5,10 +5,10 @@
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { startServer } = require("../testlib/start-server");
-const { client, fakePng, playPayload } = require("../testlib/client");
+const { startServer } = require("../../../testlib/start-server");
+const { client, fakePng, playPayload } = require("../../../testlib/client");
 
-const WEBHOOK_BUDGET = 30; // WEBHOOK_BUDGET in server.js; update here if you change it
+const WEBHOOK_BUDGET = 30; // WEBHOOK_BUDGET in plex.js; update here if you change it
 let srv, c;
 before(async () => {
   srv = await startServer({ API_TOKEN: "x".repeat(40) });

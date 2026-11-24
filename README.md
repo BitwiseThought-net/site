@@ -1,8 +1,8 @@
 # Bitwise Thought logo page
 
 [![Tests](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml/badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
-[![Coverage](badges/coverage-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
-[![Tests Passing](badges/tests-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+[![Coverage](https://raw.githubusercontent.com/BitwiseThought-net/site/refs/heads/main/badges/coverage-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+[![Tests Passing](https://raw.githubusercontent.com/BitwiseThought-net/site/refs/heads/main/badges/tests-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
 
 ## Run with Docker
     docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
@@ -31,18 +31,20 @@ endpoint lives in its own file under `endpoints/`, and `server.js` never names t
 |------|----------|
 | `endpoints/logo.js` | `GET /api/logo`, what the page should show right now |
 | `endpoints/records.js` | `POST <API_ENDPOINT>`, add a record with a bearer token |
-| `endpoints/hooks/plex.js` | the Plex webhook, `GET /thumb/<id>`, the generated secret path and the `plex-url` / `plex-rotate` command line, all in that one file |
+| `endpoints/hooks/plex/plex.js` | the Plex webhook, `GET /thumb/<id>`, the generated secret path and the `plex-url` / `plex-rotate` command line, all in that one file; the folder also holds its tests and a README |
 
-**Add** an endpoint: drop a `*.js` file into `endpoints/` (subfolders are fine, e.g. `endpoints/hooks/`).
+**Add** an endpoint: drop a `*.js` file into `endpoints/` (subfolders are fine). A webhook gets a folder of its own under
+`endpoints/hooks/`, named after it (`endpoints/hooks/plex/plex.js`), with its `*.test.js` files and a README beside it;
+`*.test.js` files are never loaded as endpoints and are kept out of the Docker image.
 **Remove** it: delete the file. **Disable** it: rename it so it no longer ends in `.js`, for example
 `plex.js` to `plex.js.disabled` (any other ending such as `.bak` or `.txt` also works, and `.disabled` files are
 listed at startup so you can see them). Rename it back to enable it again. Names starting with `_` or `.` are ignored,
-so `_helpers.js` can hold shared code. Files load in alphabetical order (prefix `10-`, `20-` to control it).
+so `_helpers.js` can hold shared code, and renaming a folder to `_plex` switches off everything in it. Files load in alphabetical order (prefix `10-`, `20-` to control it).
 
 The startup log lists what was found:
 
     Endpoints (endpoints/):
-      disabled hooks/plex.js.disabled - renamed to .disabled
+      disabled hooks/plex/plex.js.disabled - renamed to .disabled
       loaded   logo.js (1 route)
       loaded   records.js (1 route)
 
@@ -152,7 +154,7 @@ Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, 
     docker compose exec bitwisethought-net npm run plex-rotate     # generate a new one, e.g. if it leaked
     docker compose restart bitwisethought-net                      # needed after a rotate; then update Plex with the new URL
 
-(If `npm run` is unavailable, `docker compose exec bitwisethought-net node endpoints/hooks/plex.js show` does the same.)
+(If `npm run` is unavailable, `docker compose exec bitwisethought-net node endpoints/hooks/plex/plex.js show` does the same.)
 `docker compose down -v` deletes the database volume, and with it the URL; a new one is generated next start.
 
 **What it does**
@@ -218,21 +220,24 @@ to whichever record is now the newest unexpired one (an older image that is stil
 
 No database or network is needed: the tests run the real `server.js`, `seed.js`, `lib/` and `endpoints/` against
 a small in-memory stand-in for MongoDB (`testlib/memory-mongo.js`). Run one file with
-`node --test test/server.test.js`. Needs Node 20.19 or newer for the coverage tool (c8).
+`node --test test/server.test.js` or `node --test endpoints/hooks/plex/webhook.test.js`. Needs Node 20.19 or newer for the coverage tool (c8).
 
-- `test/record.test.js`, `http.test.js`, `plex.test.js`, `plex-secret.test.js`: the URL, expiry, thumbnail and helper rules.
+- `test/record.test.js`, `http.test.js`: the URL, expiry and HTTP helper rules.
 - `test/endpoints-loader.test.js`: how `lib/endpoints.js` finds, disables, isolates and reports endpoint files.
-- `test/server*.test.js`: the page, `GET /api/logo`, the records API, the Plex webhook and `/thumb`, started with
-  different settings (API off, no proxy, behind a proxy, request budgets, index failures).
+- `test/server*.test.js`: the page, `GET /api/logo` and the records API, started with different settings (API off,
+  no proxy, behind a proxy, index failure).
 - `test/config.test.js`, `test/cli.test.js`: startup checks, the command-line helpers and the `package.json` scripts.
+- `endpoints/hooks/plex/*.test.js`: everything about the Plex hook (helpers, secret path, webhook and `/thumb`, settings,
+  startup, disabled mode, request cap, command line), next to the code it tests. Each hook keeps its tests in its own folder.
 - `test/repo-hygiene.test.js`: no secrets in the repository, what the Docker image copies, `docker-compose.yml`
   and the GitHub workflows.
 - Tests for findings in `SECURITY_REVIEW.md` that are not fixed yet are skipped by default.
   `RUN_PENDING=1 npm test` runs them (they fail until the finding is fixed); once fixed, remove
   `pending(...)` from the test so it always runs.
 
-When you add an endpoint file, add a test file for it next to the others; `testlib/start-server.js` starts the whole
-server with whatever settings the test needs.
+When you add a hook, give it a folder with its `*.test.js` files beside it (`test/repo-hygiene.test.js` checks that
+every hook folder has its endpoint, tests and README); `testlib/start-server.js` starts the whole server with whatever
+settings a test needs.
 
 GitHub Actions (`.github/workflows/tests-node.yml`) runs the tests with coverage on every pull
 request and on pushes to `main`, posts the results, and updates the badges at the top of this

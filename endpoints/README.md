@@ -7,11 +7,12 @@ Every `*.js` file in this folder (and its subfolders) is one endpoint, loaded au
 
 | to | do |
 |----|----|
-| add | drop a `.js` file here (subfolders allowed, e.g. `hooks/`) |
+| add | drop a `.js` file here (subfolders allowed). A webhook gets its own folder under `hooks/`, named after it: `hooks/plex/plex.js` |
 | remove | delete the file |
-| disable | rename so it does not end in `.js`: `plex.js.disabled` (listed at startup), or `.bak`, `.off`, `~` (silently ignored) |
+| disable | rename so it does not end in `.js`: `plex.js.disabled` (listed at startup), or `.bak`, `.off`, `~` (silently ignored); rename a whole folder to `_plex` to switch off everything in it |
 | enable | rename it back |
 | helper code | name it `_something.js` (ignored by the loader), or put it in `lib/` |
+| tests | `*.test.js` beside the endpoint (`hooks/plex/plex.test.js`); never loaded as endpoints, not copied into the Docker image |
 
 Files load in alphabetical order of their relative path. Docker copies this folder into the image at build time, so
 changes need `docker compose up -d --build` (or bind-mount `./endpoints:/app/endpoints` and restart the app).

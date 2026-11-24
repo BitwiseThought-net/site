@@ -14,9 +14,9 @@ Security review of `bitwisethought-site`, written for an LLM or developer who wi
 |---|------|-----------------|--------|
 | 1 | 2026-11-16 | `bitwisethought-site.zip` (logo page, CLI scripts only) | Static review, two small local tests |
 | 2 | 2026-11-18 | `site-main` archive, commit `5ca5b2a` (38 files) | Static review, secret and PII scan, `npm audit`, dynamic tests of `server.js` against an in-memory MongoDB |
-| 3 | 2026-11-18 | `site-main` archive, commit `3e691b1` (34 files, no `.git` directory) | Static review of every file, including the new endpoint loader and `docker-compose.yml`; secret and PII scan; image metadata check; `npm audit`; a 280-test suite run against the real server code with MongoDB replaced by an in-memory stand-in (see `test/`); URL probes; public documentation of the `compooss` image |
+| 3 | 2026-11-18 | `site-main` archive, commit `3e691b1` (34 files, no `.git` directory) | Static review of every file, including the new endpoint loader and `docker-compose.yml`; secret and PII scan; image metadata check; `npm audit`; a 294-test suite run against the real server code with MongoDB replaced by an in-memory stand-in (see `test/`); URL probes; public documentation of the `compooss` image |
 
-What changed since review 2: the server was split into an endpoint loader (`lib/endpoints.js`) plus one file per endpoint under `endpoints/`; `GET /api/logo` now shows the newest record that has **not expired** (older live records show again) and returns a hover `title`; the Plex code moved to `endpoints/hooks/plex.js`; the compose service was renamed `bitwisethought-net`; and a `compooss` service was added. Findings F17 to F19 are new.
+Layout note (same day): the Plex hook now lives in its own folder, `endpoints/hooks/plex/plex.js`, with its tests (`endpoints/hooks/plex/*.test.js`) and a README beside it; the findings below use the new paths. What changed since review 2: the server was split into an endpoint loader (`lib/endpoints.js`) plus one file per endpoint under `endpoints/`; `GET /api/logo` now shows the newest record that has **not expired** (older live records show again) and returns a hover `title`; the Plex code moved to `endpoints/hooks/plex/plex.js`; the compose service was renamed `bitwisethought-net`; and a `compooss` service was added. Findings F17 to F19 are new.
 
 ## 2. Project summary
 
@@ -25,7 +25,7 @@ What changed since review 2: the server was split into an endpoint loader (`lib/
 - Endpoints in the repository:
   - `endpoints/logo.js`: `GET /api/logo`. Returns `{active, url, expiry, title?}` for the newest unexpired record with a safe URL; otherwise `{active:false}`. The page loads `url` into an `<img>` and shows `title` as a hover label (`textContent`, never HTML).
   - `endpoints/records.js`: `POST <API_ENDPOINT>` (default `/api/records`), bearer token (`API_TOKEN`, 32+ characters; 503 while unset), JSON body of at most 4 KB with only `url` and `expiry`.
-  - `endpoints/hooks/plex.js`: the Plex webhook `POST /hooks/plex/<32 hex>` (the random path is the only credential; multipart upload of a JSON payload and a JPEG or PNG up to 2 MB), `GET /thumb/<32 hex>`, and a command line (`show`, `rotate`) in the same file.
+  - `endpoints/hooks/plex/plex.js`: the Plex webhook `POST /hooks/plex/<32 hex>` (the random path is the only credential; multipart upload of a JSON payload and a JPEG or PNG up to 2 MB), `GET /thumb/<32 hex>`, and a command line (`show`, `rotate`) in the same file.
 - Records are also written by `seed.js` and `scripts/add-record.sh` (`docker compose exec`).
 - Secrets: `API_TOKEN` (`.env`), the Plex webhook path (generated on first start, stored in MongoDB collection `settings`, printed to the container log).
 - Compose services: `mongo` (published on `127.0.0.1:27018`, no login), `compooss` (a MongoDB web console, published on `0.0.0.0:6969`), and the app `bitwisethought-net` (published on `0.0.0.0:${APP_PORT:-8181}`).
@@ -152,7 +152,7 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
 ### F2 (medium, open, improved): public endpoints query MongoDB on every request
 
-- Location: `endpoints/logo.js` (`GET /api/logo`) and `endpoints/hooks/plex.js` (`GET /thumb/:id`).
+- Location: `endpoints/logo.js` (`GET /api/logo`) and `endpoints/hooks/plex/plex.js` (`GET /thumb/:id`).
 - Improved since review 2: `/api/logo` now asks only for records that can still be live (`expiry > now`, plus string-typed expiries), uses an `expiry` index, and stops after 500 examined records, so a large pile of expired records is no longer read. (Test: "asks the database for live records only".)
 - Still open: both endpoints are unauthenticated and uncached on the server, so a flood of requests is multiplied into database queries (pool maximum 10). The 500-record cap also means 500 or more newer records with unusable URLs hide an older good one; that needs database write access and is informational.
 - Fix: cache the latest usable record for a few seconds in memory. **Cache the record, not the `active` verdict**, so expiry is still evaluated against the current time on every request. Invalidate the cache from the two write paths (`records.js`, `plex.js`) through a small shared module in `lib/` or a hook on `ctx` (endpoint files should not require each other). De-duplicate in-flight lookups. `FUTURE_IDEAS.md` describes the same design.
@@ -202,7 +202,7 @@ app.use((req, res, next) => {
 
 ### F9 (medium if the Plex URL leaks, open): webhook uploads can fill the server's disk
 
-- Location: `endpoints/hooks/plex.js`: `fileSize: 2 MB`, global cap 30 requests per minute, thumbnails kept 7 days (`THUMB_TTL_SECONDS`).
+- Location: `endpoints/hooks/plex/plex.js`: `fileSize: 2 MB`, global cap 30 requests per minute, thumbnails kept 7 days (`THUMB_TTL_SECONDS`).
 - Problem: anyone who learns the webhook URL (F10, F17) can store up to 30 images of 2 MB per minute, about 86 GB per day, and nothing is deleted until each image is 7 days old. A full disk would take down MongoDB and the rest of the host. The attacker controls everything the handler checks (`event: "media.play"`, `owner: true`, a JPEG or PNG header).
 - Fix (combine): lower `fileSize` to what real posters need (usually well under 1 MB); shorten the thumbnail TTL (for example 1 day) and cap the stored count by deleting the oldest beyond a limit:
 
@@ -234,8 +234,8 @@ bitwisethought-net:
 
 ### F10 (low, accepted by owner): the Plex webhook secret appears in logs and in plaintext in MongoDB
 
-- Location: `endpoints/hooks/plex.js` (prints `Plex webhook URL (keep it secret): ...` at every start), reverse-proxy access logs (the path is part of the URL), MongoDB collection `settings`.
-- Improved: the endpoint loader's own startup summary and its conflict messages never print the secret (hex runs of 16 or more characters are replaced). Test: "prints the secret webhook path only in the one line the owner asked for".
+- Location: `endpoints/hooks/plex/plex.js` (prints `Plex webhook URL (keep it secret): ...` at every start), reverse-proxy access logs (the path is part of the URL), MongoDB collection `settings`.
+- Improved: the endpoint loader's own startup summary and its conflict messages never print the secret (hex runs of 16 or more characters are replaced). Test: "prints the secret webhook path only in the one line the owner asked for" (`endpoints/hooks/plex/startup.test.js`).
 - Residual risk: anywhere the container or proxy log is copied (log shippers, support bundles, pasted bug reports) now contains a write credential, and a database reader (F4, F17) can read it. Impact of a leak is limited to adding images to the page and F9, not code execution.
 - Options that keep the owner's behaviour: keep logs private and on the host; have the proxy mask or not log the `/hooks/plex/` path; print the full URL only when it is first created and otherwise hint at `npm run plex-url`; rotate periodically with `npm run plex-rotate`. Never paste log output containing `/hooks/plex/<hex>` into issues or the repo.
 
@@ -255,7 +255,7 @@ return res.status(401).json({ error: "Missing or invalid token" });
 
    Document that `TRUST_PROXY` must be the exact number of proxies (for example `1`), never `true`.
 2. **The webhook cap counts every request, including ignored events.** In `plex.js`, `overBudget()` runs before the body is read, so pause, stop, scrobble, rating and `library.new` events all use the 30-per-minute budget. A bulk library import can send many `library.new` events and starve play events. Fix: two budgets, a generous one before parsing (for example 120 per minute) and a strict one only for events that write (for example 10 per minute, applied after the event and account checks).
-- Tests: `server-ratelimit.test.js` "still accepts the correct token from a throttled address" and `server-plex-starvation.test.js` (both skipped, `pending("F11")`); `server-plex-budget.test.js` covers the cap itself and passes.
+- Tests: `server-ratelimit.test.js` "still accepts the correct token from a throttled address" and `endpoints/hooks/plex/starvation.test.js` (both skipped, `pending("F11")`); `endpoints/hooks/plex/budget.test.js` covers the cap itself and passes.
 
 ### F12 (low now, medium once the repo is public, open): GitHub Actions `auto-pr.yml`
 
@@ -318,7 +318,7 @@ junit.xml
 
 ### F18 (low, NEW): a broken percent-encoding in `/thumb/<id>` gives a 500 and a log line
 
-- Location: `endpoints/hooks/plex.js` route `GET /thumb/:id`, with `server.js`'s last-resort error handler.
+- Location: `endpoints/hooks/plex/plex.js` route `GET /thumb/:id`, with `server.js`'s last-resort error handler.
 - Problem: `GET /thumb/%E0%A4%A` makes Express fail to decode the route parameter before the handler runs, and the generic handler answers `500 {"error":"Internal error"}` and logs `Unhandled error: Failed to decode param '...'`. Nothing internal leaks (tested), but a client mistake is reported as a server error, and anyone can fill the log with such lines.
 - Fix: in `server.js`'s final error handler, answer 400 for errors Express marks as client errors: `const status = err && (err.status || err.statusCode); if (status >= 400 && status < 500) return res.status(status).json({ error: "Bad request" });` and do not log those.
 - Tests: `server.test.js` "answers a broken percent-encoding in a route with a generic JSON error, never internal details" passes today; "treats a broken percent-encoding as a bad request, not a server error" is skipped (`pending("F18")`).
@@ -340,7 +340,7 @@ junit.xml
 
 ### F14 (informational, open): uploaded image checks are shallow
 
-- Location: `endpoints/hooks/plex.js` `sniffImage()` checks only the first bytes (3 for JPEG, 8 for PNG, at least 12 bytes in total).
+- Location: `endpoints/hooks/plex/plex.js` `sniffImage()` checks only the first bytes (3 for JPEG, 8 for PNG, at least 12 bytes in total).
 - Observation: a file that starts with JPEG magic but is not a valid image is accepted but served as `image/jpeg` with `nosniff`, so it cannot run as script (tested, including a `<script>` payload). The remaining risk is a decompression bomb: a small PNG that declares huge dimensions can freeze a visitor's browser tab. The server never decodes images. It needs the webhook secret.
 - Fix (optional): read dimensions from the header and reject large images (PNG width and height are big-endian 32-bit values at byte offsets 16 and 20; for JPEG walk the markers to the first `SOF0`/`SOF2`). A limit of 4096 by 4096 is plenty. Do not add an image-decoding library on the server for this.
 
@@ -358,7 +358,8 @@ junit.xml
 - Location: `lib/endpoints.js`, `ctx` in `server.js` (`ctx.db`, `ctx.collection()`, `ctx.records()`), `README.md` and `endpoints/README.md` (which suggest bind-mounting `./endpoints`).
 - What is good: only regular `.js` files are loaded (symbolic links, `_` and `.` names, `node_modules`, `*.disabled` and other extensions are skipped; tested), a failing file cannot take the site down or leave stray routes, route clashes are refused with secrets masked in the message, and only `ctx.fatal()` stops the server. Because the Dockerfile copies `endpoints/` as root and the app runs as `node`, a compromised app process cannot add or change endpoint files in the image.
 - What to know: anyone who can write a `.js` file into the folder gets code execution inside the container, with the database connection and all environment variables (including `API_TOKEN`). That is the intended design, so the folder must be as protected as the source code. Specifically: do not bind-mount `./endpoints` into a production container from a location other users can write; prefer rebuilding the image; add `read_only: true` (F5). An endpoint can also add middleware (`router.use(...)`) that applies to every request after it, and the loader's conflict check only compares routes, not middleware. A failed endpoint is skipped, so a security-relevant endpoint that fails to load leaves the site running without it; read the `failed` lines in the startup log after changes.
-- Tests: `test/endpoints-loader.test.js` (25 tests) covers file discovery, ignored names, symlinks, `enabled()`, isolation of failures, route conflicts, fatal errors and the startup summary.
+- Tests: `test/endpoints-loader.test.js` (27 tests) covers file discovery, ignored names, symlinks, `enabled()`, isolation of failures, route conflicts, fatal errors and the startup summary.
+- Test files beside endpoints: the loader never loads `*.test.js`, and `.dockerignore` keeps them out of the image (`endpoints/**/*.test.js`), so the tests a hook keeps in its own folder are neither run as endpoints nor shipped. `test/repo-hygiene.test.js` checks both, and that every folder under `endpoints/hooks/` holds its endpoint, its tests and a README.
 
 ## 7. Suggested order of work
 
@@ -396,5 +397,6 @@ For the running server (these do not block publishing, but publishing makes them
 - Never log the API token.
 - A CSP change must be tested in a browser (logo, brain mask, hover label, Plex thumbnail). Update `FUTURE_IDEAS.md` if the script moves to `public/app.js`.
 - Update `README.md` when behaviour changes (for example the Mongo `ports` note in F4 and the missing `compooss` description in F17).
+- Each hook has its own folder under `endpoints/hooks/` holding its endpoint, its `*.test.js` files and a README. Put a hook's tests there, not in `test/`; the loader ignores `*.test.js` and `.dockerignore` keeps them out of the image.
 - Tests: `npm test` must stay green. When you fix a finding that has a skipped test, remove its `pending("Fnn")` so it runs for good; `RUN_PENDING=1 npm test` lists what is still open. The pending tests that fail today are: F2, F3 (2), F4, F5, F11 (2), F12, F13, F17 (2), F18.
 - After changes: run `docker compose up -d --build`, load `/`, add a record with `docker compose exec bitwisethought-net ./add-record.sh "<https-url>" 30s`, confirm the image appears and then reverts after expiry, post a test webhook and confirm `/thumb/<id>` loads, and read the `Endpoints (endpoints/):` lines in the startup log for any `failed`.

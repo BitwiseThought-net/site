@@ -1,8 +1,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { ensureWebhookPath, rotateWebhookPath, generatePath, VALID_PATH: VALID } = require("../endpoints/hooks/plex").helpers;
-const memoryMongo = require("../testlib/memory-mongo");
+const { ensureWebhookPath, rotateWebhookPath, generatePath, VALID_PATH: VALID } = require("./plex").helpers;
+const memoryMongo = require("../../../testlib/memory-mongo");
 
 const fakeDb = () => new (memoryMongo.MongoClient)("mongodb://stub").db("test");
 const stored = () => memoryMongo.rows("test", "settings").find((d) => d._id === "plex_webhook");

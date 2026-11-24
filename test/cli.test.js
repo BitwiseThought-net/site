@@ -1,6 +1,7 @@
 "use strict";
-// The command-line helpers: seed.js, scripts/add-record.sh, scripts/test-image.sh and the
-// command line of endpoints/hooks/plex.js. They run as child processes against the in-memory database.
+// The command-line helpers: seed.js, scripts/add-record.sh and scripts/test-image.sh (the Plex command line is
+// tested in endpoints/hooks/plex/cli.test.js), and the package.json scripts. They run as child processes against
+// the in-memory database.
 //
 // The shell scripts are exercised in the layout the Docker image uses, where add-record.sh,
 // test-image.sh and seed.js sit in the same folder (the scripts `cd` to their own folder).
@@ -136,48 +137,6 @@ describe("shell helpers", { skip: !HAS_BASH && "bash not available" }, () => {
   });
 });
 
-describe("endpoints/hooks/plex.js as a command (show, rotate)", () => {
-  const cli = (args, env) => run(process.execPath, ["endpoints/hooks/plex.js", ...args], { env });
-
-  it("`show` prints just the webhook URL on stdout", () => {
-    const r = cli(["show"], { PUBLIC_URL: "https://site.example" });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^https:\/\/site\.example\/hooks\/plex\/[0-9a-f]{32}\n$/);
-  });
-
-  it("`show` is the default command", () => {
-    const r = cli([], { PUBLIC_URL: "https://site.example" });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^https:\/\/site\.example\/hooks\/plex\/[0-9a-f]{32}\n$/);
-  });
-
-  it("uses a placeholder host and says how to fix it when PUBLIC_URL is not set", () => {
-    const r = cli(["show"]);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^https:\/\/<your-site>\/hooks\/plex\/[0-9a-f]{32}\n$/);
-    assert.match(r.stderr, /PUBLIC_URL/);
-  });
-
-  it("`rotate` prints a new URL and reminds you to restart the app", () => {
-    const r = cli(["rotate"], { PUBLIC_URL: "https://site.example" });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^https:\/\/site\.example\/hooks\/plex\/[0-9a-f]{32}\n$/);
-    assert.match(r.stderr, /[Rr]estart/);
-  });
-
-  it("shows usage and exits 2 for an unknown command", () => {
-    const r = cli(["bogus"]);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /Usage: node endpoints\/hooks\/plex\.js/);
-  });
-
-  it("exits 1 with a message when the database is unreachable", () => {
-    const r = cli(["show"], { STUB_MONGO_FAIL_CONNECT: "1" });
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /Error:/);
-  });
-});
-
 describe("package.json scripts", () => {
   const scripts = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts;
 
@@ -189,8 +148,8 @@ describe("package.json scripts", () => {
     for (const [name, m] of targets) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `npm run ${name} -> ${m[1]} is missing`);
   });
 
-  it("npm run plex-url runs the same command the tests above exercise", () => {
-    assert.equal(scripts["plex-url"], "node endpoints/hooks/plex.js show");
-    assert.equal(scripts["plex-rotate"], "node endpoints/hooks/plex.js rotate");
+  it("npm run plex-url and plex-rotate run the command that endpoints/hooks/plex/cli.test.js exercises", () => {
+    assert.equal(scripts["plex-url"], "node endpoints/hooks/plex/plex.js show");
+    assert.equal(scripts["plex-rotate"], "node endpoints/hooks/plex/plex.js rotate");
   });
 });

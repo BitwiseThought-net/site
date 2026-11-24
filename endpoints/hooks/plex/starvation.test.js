@@ -6,9 +6,9 @@
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { startServer } = require("../testlib/start-server");
-const pending = require("../testlib/pending");
-const { client, fakePng, playPayload } = require("../testlib/client");
+const { startServer } = require("../../../testlib/start-server");
+const pending = require("../../../testlib/pending");
+const { client, fakePng, playPayload } = require("../../../testlib/client");
 
 let srv, c;
 before(async () => {
