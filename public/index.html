@@ -51,6 +51,21 @@
     object-fit: cover;
     object-position: center;
   }
+  /* Hover label for the brain: the record's title, only while a record with a title is showing. */
+  #tip {
+    position: fixed;
+    z-index: 10;
+    max-width: min(360px, calc(100vw - 16px));
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(20, 20, 20, 0.94);
+    color: #f2f2f2;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+    font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
 </style>
 </head>
 <body>
@@ -60,15 +75,19 @@
     <img src="img/black-circle.png" alt="">
     <img id="bits" src="img/bits.png" alt="">
     <div id="thought" hidden><div class="frame"><img id="thought-img" alt=""></div></div>
-    <img src="img/head.png" alt="">
+    <img id="head" src="img/head.png" alt="">
     <img src="img/border.png" alt="">
   </div>
+  <div id="tip" role="tooltip" hidden></div>
 
 <script>
 (() => {
   const bits = document.getElementById("bits");
   const thought = document.getElementById("thought");
   const thoughtImg = document.getElementById("thought-img");
+  const logo = document.getElementById("logo");
+  const headImg = document.getElementById("head");
+  const tip = document.getElementById("tip");
 
   // setTimeout can't wait longer than ~24.8 days (it would fire at once), so long expiries are
   // re-checked at least this often. Each re-check is one tiny request.
@@ -81,10 +100,81 @@
 
   const serverNow = () => Date.now() + skewMs;
 
+  // ---- Hover label: the record's title, over the visible brain only ----------------------------------
+  // The default bits-lines logo never has a label, and neither does a record without a title.
+  const MASK = 400;       // the brain is mapped at 400 x 400 samples, plenty for hit-testing
+  let brainMask = null;   // 1 where the brain is visible, i.e. inside bits.png and NOT covered by head.png
+  let title = "";         // title of the record on screen; "" for the default logo or a record without one
+  let pointer = null;     // last mouse position in window pixels, or null when the mouse is elsewhere
+
+  // The head outline is drawn over the brain, so "over the brain" is decided from the images' own pixels
+  // (same-origin, so the canvas can read them) rather than from element boxes.
+  function buildBrainMask() {
+    if (brainMask) return true;
+    if (!(bits.naturalWidth && headImg.naturalWidth)) return false; // not loaded yet
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = MASK;
+      const g = canvas.getContext("2d", { willReadFrequently: true });
+      g.drawImage(bits, 0, 0, MASK, MASK);
+      const brain = g.getImageData(0, 0, MASK, MASK).data;
+      g.clearRect(0, 0, MASK, MASK);
+      g.drawImage(headImg, 0, 0, MASK, MASK);
+      const head = g.getImageData(0, 0, MASK, MASK).data;
+      const mask = new Uint8Array(MASK * MASK);
+      for (let i = 0; i < mask.length; i++) mask[i] = brain[i * 4 + 3] > 127 && head[i * 4 + 3] < 128 ? 1 : 0;
+      brainMask = mask;
+      return true;
+    } catch (e) {
+      return false; // no canvas: simply no hover label, nothing else is affected
+    }
+  }
+
+  function overBrain(x, y) {
+    if (!buildBrainMask()) return false;
+    const r = logo.getBoundingClientRect();
+    const u = (x - r.left) / r.width;
+    const v = (y - r.top) / r.height;
+    if (u < 0 || u >= 1 || v < 0 || v >= 1) return false;
+    return brainMask[Math.floor(v * MASK) * MASK + Math.floor(u * MASK)] === 1;
+  }
+
+  function renderTip() {
+    if (!title || !pointer || !overBrain(pointer.x, pointer.y)) {
+      tip.hidden = true;
+      return;
+    }
+    tip.textContent = title; // text only, never HTML
+    tip.hidden = false;
+    const gap = 14, edge = 8, w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = pointer.x + gap, y = pointer.y + gap;
+    if (x + w > window.innerWidth - edge) x = pointer.x - w - gap;   // keep it inside the window
+    if (y + h > window.innerHeight - edge) y = pointer.y - h - gap;
+    tip.style.left = Math.max(edge, x) + "px";
+    tip.style.top = Math.max(edge, y) + "px";
+  }
+
+  function setTitle(value) {
+    title = typeof value === "string" ? value.slice(0, 200) : "";
+    logo.setAttribute("aria-label", title ? "Bitwise Thought logo: " + title : "Bitwise Thought logo");
+    renderTip();
+  }
+
+  logo.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") return; // hover is a mouse/pen idea; touch screens get no label
+    pointer = { x: e.clientX, y: e.clientY };
+    renderTip();
+  });
+  logo.addEventListener("pointerleave", () => {
+    pointer = null;
+    renderTip();
+  });
+
   function showDefault() {
     thought.hidden = true;
     bits.hidden = false;
     shown = null;
+    setTitle(""); // the normal logo has no hover label
   }
 
   // Check again just after `expiryMs` (server time). A little jitter means many open tabs don't all
@@ -146,6 +236,7 @@
       bits.hidden = true;
     }
     shown = { url: data.url, expiryMs };
+    setTitle(data.title); // "" when the record has no title, so no hover label
     scheduleRefresh(expiryMs);
   }
 
