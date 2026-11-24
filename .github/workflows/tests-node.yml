@@ -1,0 +1,120 @@
+name: Tests
+
+# Runs the test suite with coverage on every pull request, publishes the results, and keeps the
+# README badges (badges/tests-badge.svg, badges/coverage-badge.svg) up to date.
+#
+# Pull requests from this repository: results, coverage comment, and a badge commit on the PR branch.
+# Pull requests from forks: tests and coverage run, but GitHub gives those runs a read-only token,
+# so the steps that publish or push are skipped (see CAN_WRITE below).
+# Pushes to main and manual runs: tests and the check-run report only; the "Tests" status badge
+# (GitHub's own workflow badge) reflects the latest run on main.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - '**'
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+# Least privilege by default; the job below adds only what it needs.
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces a run in progress, so two runs never race to push badges.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-tests:
+    name: node:test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write        # commit the badge files to the PR branch
+      actions: read          # test-reporter
+      checks: write          # test-reporter check run
+      pull-requests: write   # sticky coverage comment
+    env:
+      # "true" unless this is a pull request from a fork (fork runs get a read-only token).
+      CAN_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # On a pull request, check out its branch (not the merge commit) so badges can be pushed back.
+          # Empty on push and manual runs, which then use the default ref.
+          ref: ${{ github.head_ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "20"   # matches the Docker image
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests with coverage
+        run: npm run coverage:ci
+
+      - name: Publish test results
+        if: always() && env.CAN_WRITE == 'true'
+        uses: dorny/test-reporter@d1b5dff021aa968b288b02285a8bf47471c5928a # v3.2.0
+        with:
+          name: node:test results
+          path: junit.xml
+          reporter: java-junit
+          fail-on-error: false
+
+      - name: Upload HTML coverage report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: coverage-html-report
+          path: coverage/
+          retention-days: 14
+
+      - name: Code coverage summary
+        if: always()
+        uses: irongut/CodeCoverageSummary@51cc3a756ddcd398d447c044c02cb6aa83fdae95 # v1.3.0
+        with:
+          filename: coverage/cobertura-coverage.xml
+          badge: true
+          format: markdown
+          hide_branch_rate: false
+          hide_complexity: true
+          indicators: true
+          output: both
+          thresholds: "60 80"
+
+      - name: Post coverage summary to job summary
+        if: always()
+        run: cat code-coverage-results.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post coverage summary as PR comment
+        if: always() && github.event_name == 'pull_request' && env.CAN_WRITE == 'true'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          recreate: true
+          path: code-coverage-results.md
+
+      - name: Generate coverage and test badges
+        if: always() && github.event_name == 'pull_request' && env.CAN_WRITE == 'true'
+        run: >
+          node scripts/make-badges.js
+          --junit junit.xml
+          --coverage coverage/coverage-summary.json
+          --out badges
+
+      - name: Commit updated badges
+        if: always() && github.event_name == 'pull_request' && env.CAN_WRITE == 'true'
+        uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7.2.1
+        with:
+          commit_message: "chore: update coverage and test badges [skip ci]"
+          file_pattern: badges/*.svg
