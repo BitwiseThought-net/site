@@ -1,5 +1,9 @@
 # Bitwise Thought logo page
 
+[![Tests](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml/badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+[![Coverage](https://raw.githubusercontent.com/BitwiseThought-net/site/refs/heads/main/badges/coverage-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+[![Tests Passing](https://raw.githubusercontent.com/BitwiseThought-net/site/refs/heads/main/badges/tests-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+
 ## Run with Docker
     docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
     docker compose exec bitwisethought-net ./test-image.sh          # teapot replaces the bits for 15 seconds
@@ -205,6 +209,35 @@ to whichever record is now the newest unexpired one (an older image that is stil
 - Very long expiries are re-checked hourly (browsers can't schedule a timer beyond ~25 days).
 - A newly added record is picked up at the next load, or when the current image expires. The page does not
   poll while showing the normal logo.
+
+## Tests
+
+    npm ci                  # once; installs the dev tools (the Docker image does not include them)
+    npm test                # runs everything with Node's built-in test runner (about 10 seconds)
+    npm run coverage        # same, plus a coverage table and an HTML report in coverage/index.html
+
+No database or network is needed: the tests run the real `server.js`, `seed.js`, `lib/` and `endpoints/` against
+a small in-memory stand-in for MongoDB (`testlib/memory-mongo.js`). Run one file with
+`node --test test/server.test.js`. Needs Node 20.19 or newer for the coverage tool (c8).
+
+- `test/record.test.js`, `http.test.js`, `plex.test.js`, `plex-secret.test.js`: the URL, expiry, thumbnail and helper rules.
+- `test/endpoints-loader.test.js`: how `lib/endpoints.js` finds, disables, isolates and reports endpoint files.
+- `test/server*.test.js`: the page, `GET /api/logo`, the records API, the Plex webhook and `/thumb`, started with
+  different settings (API off, no proxy, behind a proxy, request budgets, index failures).
+- `test/config.test.js`, `test/cli.test.js`: startup checks, the command-line helpers and the `package.json` scripts.
+- `test/repo-hygiene.test.js`: no secrets in the repository, what the Docker image copies, `docker-compose.yml`
+  and the GitHub workflows.
+- Tests for findings in `SECURITY_REVIEW.md` that are not fixed yet are skipped by default.
+  `RUN_PENDING=1 npm test` runs them (they fail until the finding is fixed); once fixed, remove
+  `pending(...)` from the test so it always runs.
+
+When you add an endpoint file, add a test file for it next to the others; `testlib/start-server.js` starts the whole
+server with whatever settings the test needs.
+
+GitHub Actions (`.github/workflows/tests-node.yml`) runs the tests with coverage on every pull
+request and on pushes to `main`, posts the results, and updates the badges at the top of this
+file by committing `badges/tests-badge.svg` and `badges/coverage-badge.svg` to the pull request branch
+(`scripts/make-badges.js`). The inline script in `public/index.html` is not covered yet.
 
 ## Notes
 - The browser never talks to MongoDB; /api/logo does, and checks expiry on the server clock.
