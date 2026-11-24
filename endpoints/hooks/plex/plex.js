@@ -1,5 +1,6 @@
 "use strict";
-// Plex "now playing" webhook: everything Plex lives in this one file.
+// Plex "now playing" webhook: the endpoint itself. Everything Plex lives in this folder (endpoints/hooks/plex/):
+// this file is the whole feature, and the *.test.js files next to it are its tests (the loader skips them).
 //
 //   POST <generated secret path>   Plex posts media.play / media.resume here (multipart: a "payload"
 //                                  field with JSON + the thumbnail as a file, thumb.jpg). The image is
@@ -12,11 +13,12 @@
 // PUBLIC_URL makes the logged URL complete.
 //
 // Command line (same file; works only while this file is enabled):
-//   docker compose exec bitwisethought-net node endpoints/hooks/plex.js show      print the webhook URL
-//   docker compose exec bitwisethought-net node endpoints/hooks/plex.js rotate    replace it (then restart the app)
+//   docker compose exec bitwisethought-net node endpoints/hooks/plex/plex.js show      print the webhook URL
+//   docker compose exec bitwisethought-net node endpoints/hooks/plex/plex.js rotate    replace it (then restart the app)
 //   (shortcuts:  npm run plex-url   /   npm run plex-rotate)
 //
-// To switch this feature off without touching any other file: rename it to plex.js.disabled.
+// To switch this feature off without touching any other file: rename this file to plex.js.disabled, or
+// rename the whole folder to _plex (names starting with "_" are ignored by the loader).
 
 const crypto = require("crypto");
 
@@ -242,17 +244,17 @@ module.exports = {
 };
 
 // --- Command line --------------------------------------------------------------------------------------
-// Only runs when this file is started directly (node endpoints/hooks/plex.js show|rotate), never when the
+// Only runs when this file is started directly (node endpoints/hooks/plex/plex.js show|rotate), never when the
 // server loads it. stdout carries only the URL; hints go to stderr.
 if (require.main === module) {
   (async () => {
     const cmd = process.argv[2] || "show";
     if (cmd !== "show" && cmd !== "rotate") {
-      console.error("Usage: node endpoints/hooks/plex.js [show|rotate]");
+      console.error("Usage: node endpoints/hooks/plex/plex.js [show|rotate]");
       process.exit(2);
     }
     const { MongoClient } = require("mongodb");
-    const { parsePublicUrl } = require("../../lib/http");
+    const { parsePublicUrl } = require("../../../lib/http");
     const publicUrl = parsePublicUrl(process.env.PUBLIC_URL).url;
 
     const client = new MongoClient(process.env.MONGO_URI || "mongodb://localhost:27017", { serverSelectionTimeoutMS: 5000 });

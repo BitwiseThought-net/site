@@ -15,7 +15,7 @@ model if you extend either.
 
 ### Why it is being considered
 
-The page is meant to show "what's on my mind". With the Plex webhook (the auto-generated secret path, see `endpoints/hooks/plex.js`), a
+The page is meant to show "what's on my mind". With the Plex webhook (the auto-generated secret path, see `endpoints/hooks/plex/plex.js`), a
 thumbnail is shown for the remaining runtime of whatever is playing. Today the page only notices a
 change at certain moments, so:
 
@@ -79,7 +79,7 @@ Add a short in-memory cache (1 to 2 seconds) of the latest-record lookup in `end
 de-duplication, so many tabs polling do not each hit MongoDB. Keep `Cache-Control: no-store` on the
 response. Always evaluate expiry per request against the current time (cache the document, not the
 `active` verdict). Invalidate the cache inside the two write paths (`endpoints/records.js`,
-`endpoints/hooks/plex.js`, and any record expiry update) so new records appear immediately. Endpoint files are isolated from each other, so
+`endpoints/hooks/plex/plex.js`, and any record expiry update) so new records appear immediately. Endpoint files are isolated from each other, so
 share the cache through a small module in `lib/` (or a hook on `ctx`) rather than by requiring one endpoint from another.
 
 #### C. Plex `media.stop` (and optionally `media.pause`)
@@ -91,7 +91,7 @@ share the cache through a small module in `lib/` (or a hook on `ctx`) rather tha
   record (for example an image the owner pushed earlier) or the bits lines. Find the record by storing
   `Metadata.ratingKey`, `Player.uuid` and the thumbnail id on every Plex-originated record when it is created
   (today only `source: "plex"` and `title` are stored). Add `media.stop` to the accepted events in
-  `endpoints/hooks/plex.js` (`PLAY_EVENTS` is the allow-list) and give it its own branch in that file's webhook
+  `endpoints/hooks/plex/plex.js` (`PLAY_EVENTS` is the allow-list) and give it its own branch in that file's webhook
   handler; it needs no thumbnail.
 - **Ordering hazard:** Plex webhooks can arrive late, out of order or be retried. Because the stop targets the
   record created for that exact play (match `source: "plex"`, `ratingKey` and `Player.uuid`, newest unexpired
@@ -109,7 +109,7 @@ share the cache through a small module in `lib/` (or a hook on `ctx`) rather tha
 - Do not make the server fetch, proxy or process remote images (owner decision in `SECURITY_REVIEW.md`).
   Plex thumbnails are *uploaded to* the server and are the only stored images.
 - Do not log secrets. The one deliberate exception is the Plex webhook URL: the owner wants it printed at startup and
-  by `npm run plex-url` (both live in `endpoints/hooks/plex.js`); never print it anywhere else (request logs,
+  by `npm run plex-url` (both live in `endpoints/hooks/plex/plex.js`); never print it anywhere else (request logs,
   error messages).
 - Keep one shared URL rule (`lib/record.js` `normalizeUrl`) for the API, `seed.js`, the Plex handler
   and the page's read path.

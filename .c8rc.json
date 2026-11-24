@@ -1,6 +1,6 @@
 {
   "all": true,
   "include": ["server.js", "seed.js", "lib/**/*.js", "endpoints/**/*.js", "scripts/make-badges.js"],
-  "exclude": ["test/**", "testlib/**", "public/**", "coverage/**"],
+  "exclude": ["test/**", "testlib/**", "endpoints/**/*.test.js", "public/**", "coverage/**"],
   "reporter": ["text", "html"]
 }

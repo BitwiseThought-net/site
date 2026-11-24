@@ -5,8 +5,8 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "plex-url": "node endpoints/hooks/plex.js show",
-    "plex-rotate": "node endpoints/hooks/plex.js rotate",
+    "plex-url": "node endpoints/hooks/plex/plex.js show",
+    "plex-rotate": "node endpoints/hooks/plex/plex.js rotate",
     "test": "node --test",
     "coverage": "c8 node --test",
     "coverage:ci": "c8 --reporter=text --reporter=cobertura --reporter=html --reporter=json-summary node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml"

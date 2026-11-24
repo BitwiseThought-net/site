@@ -118,6 +118,26 @@ describe("Dockerfile", () => {
     for (const dir of ["lib", "endpoints", "public"]) assert.ok(fs.statSync(path.join(ROOT, dir)).isDirectory(), dir);
   });
 
+  it("keeps the tests that sit beside endpoints out of the image", () => {
+    // Applies each .dockerignore pattern (with ** and *) to the test files that really exist under endpoints/.
+    const toRegex = (pattern) => new RegExp("^" + pattern.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (
+      m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : m === "?" ? "[^/]" : "\\" + m
+    )) + "$");
+    const patterns = read(".dockerignore").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map(toRegex);
+    const star = toRegex("endpoints/**/*.test.js");
+    assert.ok(star.test("endpoints/hooks/plex/plex.test.js") && star.test("endpoints/logo.test.js"), "matches nested and top-level tests");
+    assert.ok(!star.test("endpoints/hooks/plex/plex.js") && !star.test("endpoints/hooks/plex/plex.test.json"), "does not match endpoint code");
+    const tests = [];
+    (function find(rel) {
+      for (const e of fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
+        const r = `${rel}/${e.name}`;
+        if (e.isDirectory()) find(r); else if (e.name.endsWith(".test.js")) tests.push(r);
+      }
+    })("endpoints");
+    assert.ok(tests.length > 0, "there are tests beside the endpoints");
+    for (const t of tests) assert.ok(patterns.some((re) => re.test(t)), `${t} would be copied into the image`);
+  });
+
   it("does not leave .env or version-control data in the build context", () => {
     const ignore = read(".dockerignore").split("\n").map((l) => l.trim());
     for (const entry of [".env", ".env.*", ".git", "node_modules"]) assert.ok(ignore.includes(entry), `.dockerignore lacks ${entry}`);
@@ -299,5 +319,51 @@ describe("GitHub workflows", () => {
 
   it("the auto pull request workflow follows them too", pending("F12"), () => {
     assert.deepEqual(lintWorkflow(fs.readFileSync(path.join(dir, "auto-pr.yml"), "utf8")), []);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Layout of endpoints/hooks/: one folder per hook, with that hook's tests beside it
+// ---------------------------------------------------------------------------------------------------
+
+describe("endpoints/hooks/ layout", () => {
+  const hooksDir = path.join(ROOT, "endpoints", "hooks");
+  const entries = fs.readdirSync(hooksDir, { withFileTypes: true });
+  const folders = entries.filter((e) => e.isDirectory() && !/^[._]/.test(e.name));
+
+  it("has no hook file loose in endpoints/hooks/ (each hook gets a folder of its own)", () => {
+    const loose = entries.filter((e) => e.isFile() && e.name.endsWith(".js")).map((e) => e.name);
+    assert.deepEqual(loose, []);
+  });
+
+  it("has at least the Plex hook", () => {
+    assert.ok(folders.some((f) => f.name === "plex"));
+  });
+
+  for (const folder of folders) {
+    describe(`hooks/${folder.name}/`, () => {
+      const files = fs.readdirSync(path.join(hooksDir, folder.name));
+      const tests = files.filter((f) => f.endsWith(".test.js"));
+      const code = files.filter((f) => f.endsWith(".js") && !f.endsWith(".test.js") && !/^[._]/.test(f));
+
+      it(`has its endpoint in ${folder.name}.js`, () => {
+        assert.ok(code.includes(`${folder.name}.js`), `expected ${folder.name}.js, found ${code.join(", ") || "no .js files"}`);
+      });
+
+      it("has its own tests in the same folder", () => {
+        assert.ok(tests.length > 0, "no *.test.js files");
+      });
+
+      it("has a README.md saying what is in the folder", () => {
+        assert.ok(files.includes("README.md"));
+      });
+    });
+  }
+
+  it("keeps hook tests out of test/ (that folder is for the server and shared code)", () => {
+    for (const folder of folders) {
+      const misplaced = fs.readdirSync(path.join(ROOT, "test")).filter((f) => f.toLowerCase().includes(folder.name));
+      assert.deepEqual(misplaced, [], `tests for the ${folder.name} hook belong in endpoints/hooks/${folder.name}/`);
+    }
   });
 });

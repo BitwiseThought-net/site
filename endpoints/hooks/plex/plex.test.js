@@ -1,13 +1,13 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-// The Plex helpers are exported (as `helpers`) from the endpoint file itself; requiring it from a test
-// does not run the command line part, which only runs when the file is started directly.
-const plex = require("../endpoints/hooks/plex").helpers;
-const { fakePng, fakeJpeg } = require("../testlib/client");
+// The Plex helpers are exported (as `helpers`) from the endpoint file next to this one; requiring it from a
+// test does not run the command line part, which only runs when the file is started directly.
+const plex = require("./plex").helpers;
+const { fakePng, fakeJpeg } = require("../../../testlib/client");
 
-const MIN_SHOW_MS = 10 * 1000;           // MIN_SHOW_MS in endpoints/hooks/plex.js
-const MAX_SHOW_MS = 12 * 3600 * 1000;    // MAX_SHOW_MS in endpoints/hooks/plex.js
+const MIN_SHOW_MS = 10 * 1000;           // MIN_SHOW_MS in plex.js
+const MAX_SHOW_MS = 12 * 3600 * 1000;    // MAX_SHOW_MS in plex.js
 
 test("sniffImage identifies images by their first bytes", async (t) => {
   await t.test("recognises JPEG and PNG", () => {
