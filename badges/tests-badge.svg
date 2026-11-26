@@ -1,19 +1,10 @@
-<<<<<<< HEAD
-<svg xmlns="http://www.w3.org/2000/svg" width="178" height="20" role="img" aria-label="tests: 289 passed, 12 skipped">
-<title>tests: 289 passed, 12 skipped</title>
-=======
-<svg xmlns="http://www.w3.org/2000/svg" width="178" height="20" role="img" aria-label="tests: 273 passed, 12 skipped">
-<title>tests: 273 passed, 12 skipped</title>
->>>>>>> origin/main
+<svg xmlns="http://www.w3.org/2000/svg" width="167" height="20" role="img" aria-label="tests: 37 failed, 324 passed">
+<title>tests: 37 failed, 324 passed</title>
 <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>
-<clipPath id="r"><rect width="178" height="20" rx="3" fill="#fff"/></clipPath>
-<g clip-path="url(#r)"><rect width="39" height="20" fill="#555"/><rect x="39" width="139" height="20" fill="#4c1"/><rect width="178" height="20" fill="url(#s)"/></g>
+<clipPath id="r"><rect width="167" height="20" rx="3" fill="#fff"/></clipPath>
+<g clip-path="url(#r)"><rect width="39" height="20" fill="#555"/><rect x="39" width="128" height="20" fill="#e05d44"/><rect width="167" height="20" fill="url(#s)"/></g>
 <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="11">
 <text x="19.5" y="15" fill="#010101" fill-opacity=".3">tests</text><text x="19.5" y="14">tests</text>
-<<<<<<< HEAD
-<text x="108.5" y="15" fill="#010101" fill-opacity=".3">289 passed, 12 skipped</text><text x="108.5" y="14">289 passed, 12 skipped</text>
-=======
-<text x="108.5" y="15" fill="#010101" fill-opacity=".3">273 passed, 12 skipped</text><text x="108.5" y="14">273 passed, 12 skipped</text>
->>>>>>> origin/main
+<text x="103" y="15" fill="#010101" fill-opacity=".3">37 failed, 324 passed</text><text x="103" y="14">37 failed, 324 passed</text>
 </g>
 </svg>
