@@ -6,7 +6,7 @@
 # expiry is either a duration from now:   30s   5m   2h   1h30m   1h30m15s
 #            or a datetime:               2026-12-01T18:30:00Z   2026-12-01T18:30:00-08:00
 #
-#   docker compose exec app ./add-record.sh "https://example.com/pic.png" 30s
+#   docker compose exec bitwisethought-net ./add-record.sh "https://example.com/pic.png" 30s
 set -euo pipefail
 cd "$(dirname "$0")"
 

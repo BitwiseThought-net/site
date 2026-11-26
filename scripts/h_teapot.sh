@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-docker compose exec app ./test-image.sh
+docker compose exec bitwisethought-net ./test-image.sh

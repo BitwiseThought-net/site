@@ -6,22 +6,21 @@ commitment; the owner explicitly chose **not** to build idea 1 for now ("no poll
 
 Related document: `SECURITY_REVIEW.md` (read section 2, "Threat model and owner decisions", before changing anything here).
 Note: that review describes records as written only by the owner via the CLI scripts. Since then two network write
-paths were added (the token-protected `POST <API_ENDPOINT>` and the auto-generated secret-path Plex webhook); re-check the threat
-model if you extend either.
+paths were added (the token-protected `POST <API_ENDPOINT>` and the hooks under `endpoints/hooks/`, each with its own
+folder and its own notes); re-check the threat model if you extend either.
 
 ---
 
-## Idea 1: Live updates while the page is open (polling), plus Plex stop/pause handling
+## Idea 1: Live updates while the page is open (polling)
 
 ### Why it is being considered
 
-The page is meant to show "what's on my mind". With the Plex webhook (the auto-generated secret path, see `lib/plex-secret.js`), a
-thumbnail is shown for the remaining runtime of whatever is playing. Today the page only notices a
-change at certain moments, so:
+The page is meant to show "what's on my mind". Records can arrive from the API, the command line and the hooks. Today
+the page only notices a change at certain moments, so:
 
-- Stopping an episode early does not clear the thumbnail (the Plex `media.stop` event is ignored).
-- Starting a different episode while one is showing is not reflected until the first one's expiry.
+- A newer record added while another is showing is not reflected until the first one's expiry.
 - A record added while the plain bits-lines logo is showing is not seen until the page is reloaded.
+- A record that is expired early (a hook may do that when something stops) is not noticed until its old expiry.
 
 ### Current behaviour (accurate as of this document)
 
@@ -39,10 +38,12 @@ implemented, the same code lives in `public/app.js`):
   and on `pageshow` with `persisted`.
 - **When the default logo is showing, nothing is scheduled: no polling at all.**
 
-Server (`server.js`): `GET /api/logo` does one indexed `find().sort({_id:-1}).limit(1)` per request and
-answers `Cache-Control: no-store`. "Latest record" = highest `_id`. Records are `{url, expiry, ...}`
-where `url` is an http(s) URL or a site path such as `/thumb/<32 hex>`. The Plex handler ignores every
-event except `media.play` and `media.resume` and always answers 200 for ignored events.
+Server (`endpoints/logo.js`, loaded by `server.js` through `lib/endpoints.js`): `GET /api/logo` runs one query per
+request (`expiry > now`, plus string-typed expiries checked in code, sorted by `_id` descending; index on `expiry`) and
+answers `Cache-Control: no-store`. **The record shown is the newest record that has not expired**: expired and
+unusable (bad URL) records are skipped, so an older, longer-lived record resurfaces when a newer one expires, and the
+default logo appears only when every record has expired. Records are `{url, expiry, ...}`
+where `url` is an http(s) URL or a site path such as `/media/abc.png`.
 
 ### Proposal
 
@@ -72,43 +73,27 @@ Cost model: N open tabs x 2 requests/minute. Each request is one indexed single-
 
 #### B. Server-side cache for `/api/logo` (needed if polling is added)
 
-Add a short in-memory cache (1 to 2 seconds) of the latest-record lookup in `server.js`, with in-flight
+Add a short in-memory cache (1 to 2 seconds) of the latest-record lookup in `endpoints/logo.js`, with in-flight
 de-duplication, so many tabs polling do not each hit MongoDB. Keep `Cache-Control: no-store` on the
 response. Always evaluate expiry per request against the current time (cache the document, not the
-`active` verdict). Invalidate the cache inside the two write paths (`POST <API_ENDPOINT>` and the Plex
-handler) so new records appear immediately.
-
-#### C. Plex `media.stop` (and optionally `media.pause`)
-
-- `media.stop`: insert a "clearing" record so the latest record is already expired:
-  `{ url: "/img/bits.png", expiry: new Date(), createdAt, source: "plex", title, plexRatingKey,
-  plexPlayerUuid }`. No read-side change is needed because an expired latest record already yields
-  `{active:false}`. Add `media.stop` to the accepted events in `lib/plex.js` (`PLAY_EVENTS` is the
-  allow-list) and give it its own branch in the handler in `server.js`; it needs no thumbnail.
-- **Ordering hazard (important):** Plex webhooks can arrive late, out of order or be retried. Because
-  the latest `_id` wins, a delayed `media.stop` for episode A must not clear episode B that started
-  afterwards. Make the clear conditional ("compare and clear"): store `Metadata.ratingKey` and
-  `Player.uuid` on every Plex-originated record, and only write the clearing record if the current
-  latest record has the same `source: "plex"`, `ratingKey` and `Player.uuid` as the stop event.
-- `media.pause`: choices are (a) ignore, as now; (b) shorten the current record's visibility to a grace
-  period (e.g. `PLEX_PAUSE_GRACE=15m`) by inserting a record with the same `url` and `expiry = now +
-  grace`, which `media.resume` then replaces using `duration - viewOffset`. Option (a) is simplest.
-- Several players at once (`Player.uuid` differs): "latest event wins" is acceptable; document it.
+`active` verdict). Invalidate the cache inside every path that writes or expires a record (`endpoints/records.js` and any hook that
+writes records) so new records appear immediately. Endpoint files are isolated from each other, so share the cache
+through a small module in `lib/` (or a function on `ctx`) rather than by requiring one endpoint from another, and
+make that function part of what `endpoints/README.md` tells hook authors.
 
 ### Constraints to respect
 
 - Keep the fail-safe: any error or expired/missing record must end at the normal bits-lines logo.
 - Do not make the server fetch, proxy or process remote images (owner decision in `SECURITY_REVIEW.md`).
-  Plex thumbnails are *uploaded to* the server and are the only stored images.
-- Do not log secrets. The one deliberate exception is the Plex webhook URL: the owner wants it printed at startup and
-  by `npm run plex-url` (`lib/plex-secret.js`, `lib/plex-webhook-cli.js`); never print it anywhere else (request logs,
-  error messages).
-- Keep one shared URL rule (`lib/record.js` `normalizeUrl`) for the API, `seed.js`, the Plex handler
+  Hooks may store images that are *uploaded to* the server; that is their own business.
+- Do not log secrets. A hook may print its own secret URL where its README says so (the owner asked for that); never
+  print one anywhere else (request logs, error messages).
+- Keep one shared URL rule (`lib/record.js` `normalizeUrl`) for the API, `seed.js`, every hook that writes records
   and the page's read path.
+- Nothing here may name a hook: hook-specific ideas live in that hook's own folder.
 - Stay compatible with the strict CSP proposed in `SECURITY_REVIEW.md` F3 (`script-src 'self'`, `connect-src 'self'`,
-  `img-src 'self' https:`): no inline handlers, no third-party scripts, no cross-origin requests. Plex thumbnails are
-  same-origin (`/thumb/<id>`), so they already fit.
-- Express 4: wrap async handlers with the existing `safe(...)` helper so thrown errors become a JSON
+  `img-src 'self' https:`): no inline handlers, no third-party scripts, no cross-origin requests.
+- Express 4: wrap async handlers with the existing `ctx.util.safe(...)` helper so thrown errors become a JSON
   500 instead of crashing the process.
 
 ### Alternatives considered
@@ -126,18 +111,13 @@ handler) so new records appear immediately.
   ignored; polling stops while hidden and resumes on visible; no image re-download when the URL is
   unchanged; back-off on errors; no request storm when the server's answer contradicts its own clock.
 - **Real browser:** `npm i @sparticuz/chromium puppeteer-core` provides a headless Chromium that runs
-  in a plain Linux container. Run the real `server.js` with the `mongodb` module stubbed by an
-  in-memory store (patch `Module._load`), post records (or a multipart Plex webhook) with real timers,
+  in a plain Linux container. Run the real `server.js` (it loads everything in `endpoints/`) with the `mongodb` module stubbed by an
+  in-memory store (patch `Module._load`), post records with real timers,
   and assert on `#thought`, `#bits` and `#thought-img` plus a marker set on `window` to prove no page
   reload happened.
-- **Plex:** a multipart POST with a `payload` field (JSON) and a file part `thumb` (`thumb.jpg`,
-  `image/jpeg`) reproduces what Plex sends; the real payload fields used are `event`, `owner`,
-  `Account.title`, `Player.uuid`, `Metadata.duration`, `Metadata.viewOffset`, `Metadata.ratingKey`,
-  `Metadata.title`, `Metadata.grandparentTitle`.
-- **Acceptance:** with polling on, starting an episode makes the thumbnail appear within ~30 s on an
-  already-open page; stopping it returns the bits lines within ~30 s; a late `media.stop` for an older
-  episode leaves the newer thumbnail alone; 100 idle tabs produce about 200 requests/minute and at
-  most about 60 MongoDB reads/minute thanks to the cache.
+- **Acceptance:** with polling on, adding a record makes its image appear within ~30 s on an already-open page;
+  expiring it early returns the bits lines within ~30 s; 100 idle tabs produce about 200 requests/minute and at most
+  about 60 MongoDB reads/minute thanks to the cache.
 
 ### Risks and trade-offs
 
@@ -145,9 +125,8 @@ handler) so new records appear immediately.
   ever public and popular. The server cache and visibility pause are the mitigations.
 - Slightly higher complexity in the page script (more timers); keep the `run` counter discipline so a
   slow response can never overwrite a newer one.
-- Without the ordering guard in C, stop events can clear the wrong thing.
 
 ### Status
 
-Deferred by the owner. Idea C can be built without A (a stop would then take effect on the next page
-load or at the old expiry), but it is much more useful together with A.
+Deferred by the owner. Hook-specific ideas that become more useful with polling are kept in the hooks' own
+`FUTURE_IDEAS.md` files.
