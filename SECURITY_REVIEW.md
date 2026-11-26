@@ -198,7 +198,7 @@ app.use((req, res, next) => {
 - Fix: (a) remove the `ports` block unless you need it and correct the README; (b) enable authentication: set `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD` from an uncommitted env file, create an app user with `readWrite` on `bitwisethought` only, and use it in `MONGO_URI`. These variables only apply when the data volume is first initialised; for an existing `mongo-data` volume create the user manually with `mongosh`. Keep any host port binding on `127.0.0.1`.
 - Test: `test/repo-hygiene.test.js` "MongoDB requires a login" (skipped, `pending("F4")`).
 
-### F9 (medium if the Plex URL leaks, open): webhook uploads can fill the server's disk
+### F9 (medium if a hook's secret URL leaks, open): webhook uploads can fill the server's disk
 
 - Location: `docker-compose.yml`, service `bitwisethought-net`: `ports: ["${APP_PORT:-8181}:8181"]` publishes on all interfaces; the container is writable and keeps all Linux capabilities.
 - Fix:
