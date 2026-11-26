@@ -1,7 +1,7 @@
 "use strict";
 // If the database user may not create indexes, the site must still start and work: the index only makes
-// lookups faster, and the endpoint says so in the log. (The Plex thumbnail index has its own test in
-// endpoints/hooks/plex/index-failure.test.js.)
+// lookups faster, and the endpoint says so in the log. (A hook that creates its own indexes tests that in its
+// folder.)
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -10,7 +10,7 @@ const { client } = require("../testlib/client");
 
 let srv, c;
 before(async () => {
-  srv = await startServer({ STUB_MONGO_FAIL_INDEX: "1", API_TOKEN: "i".repeat(40), PLEX_WEBHOOK: "off" });
+  srv = await startServer({ STUB_MONGO_FAIL_INDEX: "1", API_TOKEN: "i".repeat(40) });
   c = client(srv.base);
 });
 after(() => srv.stop());

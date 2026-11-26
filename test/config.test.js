@@ -13,7 +13,7 @@ const PRELOAD = path.join(ROOT, "testlib", "preload-mongo-stub.js");
 
 function runServer(env) {
   const clean = { ...process.env };
-  for (const key of ["API_ENDPOINT", "API_TOKEN", "DEFAULT_EXPIRY", "PUBLIC_URL", "PLEX_WEBHOOK", "PLEX_ACCOUNT", "TRUST_PROXY", "PORT", "MONGO_URI", "STUB_MONGO_FAIL_CONNECT", "STUB_MONGO_FAIL_INDEX"]) delete clean[key];
+  for (const key of ["API_ENDPOINT", "API_TOKEN", "DEFAULT_EXPIRY", "PUBLIC_URL", "TRUST_PROXY", "PORT", "MONGO_URI", "STUB_MONGO_FAIL_CONNECT", "STUB_MONGO_FAIL_INDEX"]) delete clean[key];
   return spawnSync(process.execPath, ["-r", PRELOAD, "server.js"], {
     cwd: ROOT, env: { ...clean, PORT: "0", ...env }, encoding: "utf8", timeout: 15000,
   });

@@ -1,6 +1,6 @@
 "use strict";
-// The command-line helpers: seed.js, scripts/add-record.sh and scripts/test-image.sh (the Plex command line is
-// tested in endpoints/hooks/plex/cli.test.js), and the package.json scripts. They run as child processes against
+// The command-line helpers: seed.js, scripts/add-record.sh and scripts/test-image.sh (a hook that has a command
+// line tests it in its own folder), and the package.json scripts. They run as child processes against
 // the in-memory database.
 //
 // The shell scripts are exercised in the layout the Docker image uses, where add-record.sh,
@@ -144,12 +144,11 @@ describe("package.json scripts", () => {
     const targets = Object.entries(scripts)
       .map(([name, cmd]) => [name, /^node\s+(\S+\.js)\b/.exec(cmd)])
       .filter(([, m]) => m);
-    assert.ok(targets.length >= 3, "start, plex-url and plex-rotate");
+    assert.ok(targets.length >= 1, "at least the start script");
     for (const [name, m] of targets) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `npm run ${name} -> ${m[1]} is missing`);
   });
 
-  it("npm run plex-url and plex-rotate run the command that endpoints/hooks/plex/cli.test.js exercises", () => {
-    assert.equal(scripts["plex-url"], "node endpoints/hooks/plex/plex.js show");
-    assert.equal(scripts["plex-rotate"], "node endpoints/hooks/plex/plex.js rotate");
+  it("no script points into a hook folder, so removing a hook cannot leave a broken script behind", () => {
+    for (const [name, cmd] of Object.entries(scripts)) assert.doesNotMatch(cmd, /endpoints\/hooks\//, `npm run ${name}`);
   });
 });

@@ -1,8 +1,8 @@
 # Bitwise Thought logo page
 
 [![Tests](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml/badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
-[![Coverage](badges/coverage-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
-[![Tests Passing](badges/tests-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+[![Coverage](https://raw.githubusercontent.com/BitwiseThought-net/site/refs/heads/main/badges/coverage-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+[![Tests Passing](https://raw.githubusercontent.com/BitwiseThought-net/site/refs/heads/main/badges/tests-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
 
 ## Run with Docker
     docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
@@ -31,26 +31,27 @@ endpoint lives in its own file under `endpoints/`, and `server.js` never names t
 |------|----------|
 | `endpoints/logo.js` | `GET /api/logo`, what the page should show right now |
 | `endpoints/records.js` | `POST <API_ENDPOINT>`, add a record with a bearer token |
-| `endpoints/hooks/plex/plex.js` | the Plex webhook, `GET /thumb/<id>`, the generated secret path and the `plex-url` / `plex-rotate` command line, all in that one file; the folder also holds its tests and a README |
+| `endpoints/hooks/<name>/` | one folder per hook (a webhook or other integration): its code (`<name>.js`), `README.md`, `.env.example` for its settings, and its tests. Whatever folders are there are loaded; see "Hooks" below |
 
-**Add** an endpoint: drop a `*.js` file into `endpoints/` (subfolders are fine). A webhook gets a folder of its own under
-`endpoints/hooks/`, named after it (`endpoints/hooks/plex/plex.js`), with its `*.test.js` files and a README beside it;
-`*.test.js` files are never loaded as endpoints and are kept out of the Docker image.
-**Remove** it: delete the file. **Disable** it: rename it so it no longer ends in `.js`, for example
-`plex.js` to `plex.js.disabled` (any other ending such as `.bak` or `.txt` also works, and `.disabled` files are
-listed at startup so you can see them). Rename it back to enable it again. Names starting with `_` or `.` are ignored,
-so `_helpers.js` can hold shared code, and renaming a folder to `_plex` switches off everything in it. Files load in alphabetical order (prefix `10-`, `20-` to control it).
+**Add** an endpoint: drop a `*.js` file into `endpoints/` (subfolders are fine). A hook gets a folder of its own under
+`endpoints/hooks/`, named after it (`endpoints/hooks/<name>/<name>.js`), with its tests in a `test/` folder inside it and a README beside
+it; tests (`*.test.js` and anything in a `test/` folder), test helpers and docs are never loaded as endpoints and are kept out of the Docker image.
+**Remove** it: delete the file (or, for a hook, its whole folder). **Disable** it: rename it so it no longer ends in
+`.js`, for example `example.js` to `example.js.disabled` (any other ending such as `.bak` or `.txt` also works, and
+`.disabled` files are listed at startup so you can see them). Rename it back to enable it again. Names starting with
+`_` or `.` are ignored, so `_helpers.js` can hold shared code, and renaming a folder to `_<name>` switches off
+everything in it. Files load in alphabetical order (prefix `10-`, `20-` to control it).
 
 The startup log lists what was found:
 
     Endpoints (endpoints/):
-      disabled hooks/plex/plex.js.disabled - renamed to .disabled
+      loaded   hooks/<name>/<name>.js (2 routes)
       loaded   logo.js (1 route)
       loaded   records.js (1 route)
 
 A file that fails to load, throws while registering, or claims a route another file already serves is reported
 (`failed ... - reason`) and skipped; the site and the other endpoints keep running. A file can also switch itself
-off from `.env` (`PLEX_WEBHOOK=off` does this for Plex). With Docker the folder is copied into the image, so
+off from `.env` (each hook documents its own switch). With Docker the folder is copied into the image, so
 adding, removing or renaming a file needs `docker compose up -d --build` (or bind-mount `./endpoints` into `/app/endpoints`
 and `docker compose restart bitwisethought-net`). See `endpoints/README.md` for how to write an endpoint file.
 
@@ -61,16 +62,15 @@ and `docker compose restart bitwisethought-net`). See `endpoints/README.md` for 
     node seed.js https://example.com/bits.png 24h
 
 **The page shows the newest record that has not expired.** Expired records are skipped, so records stack up like
-layers: push an image with a 24 hour expiry, then let Plex start a show (25 minutes), and the page shows the show;
-when the show's record expires the image you pushed shows again (it is still unexpired), and only when every record
+layers: push an image with a 24 hour expiry, then push another with a 30 minute expiry, and the page shows the second;
+when its record expires the first image shows again (it is still unexpired), and only when every record
 has expired do you get the normal bits-lines logo. A newer record always takes priority over an older one while it
 is live, whether it expires sooner or later. Records whose URL fails validation are skipped as well, never allowed
 to hide an older good one. (If you want to cancel an image early, set that record's `expiry` to a past date.)
 
 **Hover label.** Moving the mouse over the visible brain shows the record's `title` in a small label. The default
-bits-lines logo never has one, and neither does a record without a title. Plex records get a title automatically
-("Show - Episode"); records added through the API or `add-record.sh` do not carry a title at the moment, so they show
-no label. Only the visible brain counts: not the head, the circle, or the part of the brain tucked under the head.
+bits-lines logo never has one, and neither does a record without a title. A hook that writes records can set a title;
+records added through the API or `add-record.sh` do not carry a title at the moment, so they show no label. Only the visible brain counts: not the head, the circle, or the part of the brain tucked under the head.
 Touch screens have no hover, so they get no label (screen readers get the title through the logo's `aria-label`). The
 server cleans titles (control and text-direction characters become spaces, 200 characters at most) and the page
 shows them as plain text, never as HTML.
@@ -94,14 +94,14 @@ Copy the template once, then edit it (`.env` is git-ignored and never copied int
 
 | variable         | default         | meaning |
 |------------------|-----------------|---------|
-| `API_ENDPOINT`   | `/api/records`  | path of the POST endpoint. Letters, digits and `. _ ~ - /` only; may not be `/` or `/api/logo`. An invalid value stops the server at startup with a clear message. |
+| `API_ENDPOINT`   | `/api/records`  | path of the POST endpoint. Letters, digits and `. _ ~ - /` only; may not be `/`. An invalid value stops the server at startup with a clear message. |
 | `API_TOKEN`      | *(empty)*       | secret bearer token, at least 32 characters (`openssl rand -hex 32`). The endpoint is disabled (503) until it is set. |
 | `DEFAULT_EXPIRY` | `24h`           | expiry used when a request has none: `30s`, `5m`, `2h`, `1h30m` |
-| `PLEX_WEBHOOK`   | `on`            | `off` disables the Plex webhook. Its secret URL needs no setup: the app generates it (see below) |
-| `PUBLIC_URL`     | *(unset)*       | your site's address, e.g. `https://bitwisethought.net`, so the logged Plex URL is complete |
-| `PLEX_ACCOUNT`   | *(owner only)*  | show only this Plex account's plays (case-insensitive name) |
+| `PUBLIC_URL`     | *(unset)*       | your site's address, e.g. `https://bitwisethought.net`; hooks use it to print complete URLs |
 | `TRUST_PROXY`    | *(unset)*       | number of reverse proxies in front of the app (e.g. `1`), so rate limiting sees real client IPs |
 | `APP_PORT`       | `8181`          | host port (read by docker compose) |
+
+Each hook reads its own settings too. They are listed in the hook's folder (`endpoints/hooks/<name>/.env.example`, explained in its `README.md`); copy the lines you want into this `.env`.
 
 ## REST API: `POST <API_ENDPOINT>`
 Adds a record from anywhere (scripts, shortcuts, other services). The page shows the newest record that has not expired (see above).
@@ -133,54 +133,20 @@ Unknown fields are rejected (so a typo like `expires` can't silently use the def
 - No CORS headers are sent, so pages on other sites can't call it; use it from servers, scripts or curl.
 - URLs are validated by one shared rule (`lib/record.js`) used by the API, `seed.js` and the page's read path.
 
-## Plex "now playing" webhook
-Shows the thumbnail of what you are watching in the brain, for the time left in the episode or movie.
-Requires **Plex Pass** (webhooks) and the site reachable from your Plex server, ideally over HTTPS.
+## Hooks: `endpoints/hooks/<name>/`
+A hook is a self-contained folder: its code, a `README.md` (what it does, how to set it up, its security notes), a
+`.env.example` (its settings), its tests, and optionally its own `SECURITY_REVIEW.md` and `FUTURE_IDEAS.md`. **Read the
+`README.md` in a hook's folder for everything about it.** Nothing outside the folder refers to it:
 
-**Setup: there is nothing to generate or configure.**
-1. `docker compose up -d --build`. On first start the app creates a random secret webhook URL, stores it in
-   MongoDB (so it survives restarts and rebuilds) and prints it in the container log:
+- **See what is installed:** `ls endpoints/hooks/`, or the startup log (`Endpoints (endpoints/):`).
+- **Remove a hook:** delete its folder. The site, the other endpoints and the rest of the tests keep working.
+- **Add a hook:** drop its folder into `endpoints/hooks/`, copy any settings you want from its `.env.example` into
+  `.env`, and rebuild (`docker compose up -d --build`). No other file changes.
+- **Write a hook:** see `endpoints/README.md`.
 
-       docker compose logs bitwisethought-net | grep "Plex webhook"
-       Plex webhook URL (keep it secret): https://bitwisethought.net/hooks/plex/<32 random hex characters>
-
-   Set `PUBLIC_URL=https://bitwisethought.net` in `.env` so the logged URL is complete (otherwise it shows
-   `https://<your-site>/hooks/plex/...`; just substitute your address).
-2. In Plex (web app): *Settings > Webhooks > Add Webhook*, and paste that URL.
-
-**Finding or replacing the URL later**
-
-    docker compose exec bitwisethought-net npm run plex-url        # print the current URL (creates one if missing)
-    docker compose exec bitwisethought-net npm run plex-rotate     # generate a new one, e.g. if it leaked
-    docker compose restart bitwisethought-net                      # needed after a rotate; then update Plex with the new URL
-
-(If `npm run` is unavailable, `docker compose exec bitwisethought-net node endpoints/hooks/plex/plex.js show` does the same.)
-`docker compose down -v` deletes the database volume, and with it the URL; a new one is generated next start.
-
-**What it does**
-- Plex sends `multipart/form-data`: a `payload` field (JSON) and the thumbnail as a file (`thumb.jpg`).
-- Only `media.play` and `media.resume` act; every other event (pause, stop, scrobble, library.new ...) is
-  acknowledged with 200 and ignored. Plays by other accounts are ignored (default: owner only; or set
-  `PLEX_ACCOUNT`).
-- The image is checked by its content (JPEG or PNG, up to 2 MB; the filename and Content-Type are not trusted),
-  stored in MongoDB (collection `plex_thumbs`, deleted automatically after 7 days) and served at
-  `/thumb/<random id>`.
-- A normal record `{url: "/thumb/<id>", expiry}` is then written, so the page works exactly as for any other image.
-- Shown for `duration - viewOffset` (time left), at least 10 seconds and at most 12 hours. If Plex sends no
-  duration, `DEFAULT_EXPIRY` is used.
-- A new play takes priority over any older record while it is live. When it expires, the page falls back to the
-  next newest unexpired record (for example an image you pushed with a longer expiry), or to the bits lines if there
-  is none. An already-open page notices at the current image's expiry or on the next load (there is deliberately no
-  polling; see `FUTURE_IDEAS.md`).
-- `PLEX_WEBHOOK=off` removes the webhook and `/thumb/` routes entirely and generates nothing.
-
-**Security notes**
-- The random path is the credential (128 bits; Plex cannot send a token). Anyone who has the URL can post
-  thumbnails, so keep it private and serve the site over HTTPS. It appears in the container log by design, and in
-  reverse-proxy access logs, so treat those logs as sensitive. Rotate it if it leaks.
-- A wrong or missing path is a plain 404, and the webhook is capped at 30 requests per minute in total as a backstop.
-- The server never fetches anything from Plex or from the thumbnail's metadata paths; it only stores the uploaded file.
-- `/thumb/<id>` is public (the page needs it) but unguessable (128-bit random id).
+`test/hook-folders.test.js` checks all three promises on every test run: it removes each hook folder from a copy of
+the project and runs the other tests, it drops a new hook folder into a copy and checks the site serves it, and it
+checks that no file outside a hook's folder mentions the hook by name.
 
 ## Adding records from the command line: `add-record.sh <url> <expiry>`
 Run inside the container: `docker compose exec bitwisethought-net ./add-record.sh "<image-url>" <expiry>`
@@ -215,29 +181,30 @@ to whichever record is now the newest unexpired one (an older image that is stil
 ## Tests
 
     npm ci                  # once; installs the dev tools (the Docker image does not include them)
-    npm test                # runs everything with Node's built-in test runner (about 10 seconds)
+    npm test                # runs everything with Node's built-in test runner (under a minute: a few tests run the suite on temporary copies of the project)
     npm run coverage        # same, plus a coverage table and an HTML report in coverage/index.html
 
 No database or network is needed: the tests run the real `server.js`, `seed.js`, `lib/` and `endpoints/` against
 a small in-memory stand-in for MongoDB (`testlib/memory-mongo.js`). Run one file with
-`node --test test/server.test.js` or `node --test endpoints/hooks/plex/webhook.test.js`. Needs Node 20.19 or newer for the coverage tool (c8).
+`node --test test/server.test.js` (or one hook's tests: `node --test endpoints/hooks/<name>/test/*.test.js`). Needs Node 20.19 or newer for the coverage tool (c8).
 
 - `test/record.test.js`, `http.test.js`: the URL, expiry and HTTP helper rules.
 - `test/endpoints-loader.test.js`: how `lib/endpoints.js` finds, disables, isolates and reports endpoint files.
 - `test/server*.test.js`: the page, `GET /api/logo` and the records API, started with different settings (API off,
   no proxy, behind a proxy, index failure).
 - `test/config.test.js`, `test/cli.test.js`: startup checks, the command-line helpers and the `package.json` scripts.
-- `endpoints/hooks/plex/*.test.js`: everything about the Plex hook (helpers, secret path, webhook and `/thumb`, settings,
-  startup, disabled mode, request cap, command line), next to the code it tests. Each hook keeps its tests in its own folder.
+- `test/hook-folders.test.js`: the hook promises above (removing one, adding one, no outside mentions).
+- `endpoints/hooks/<name>/test/*.test.js`: everything about one hook, in a `test/` folder inside the hook's own folder. They
+  run with the rest through `npm test`.
 - `test/repo-hygiene.test.js`: no secrets in the repository, what the Docker image copies, `docker-compose.yml`
   and the GitHub workflows.
 - Tests for findings in `SECURITY_REVIEW.md` that are not fixed yet are skipped by default.
   `RUN_PENDING=1 npm test` runs them (they fail until the finding is fixed); once fixed, remove
   `pending(...)` from the test so it always runs.
 
-When you add a hook, give it a folder with its `*.test.js` files beside it (`test/repo-hygiene.test.js` checks that
+When you add a hook, give it a folder with its tests in a `test/` folder inside it (`test/repo-hygiene.test.js` checks that
 every hook folder has its endpoint, tests and README); `testlib/start-server.js` starts the whole server with whatever
-settings a test needs.
+settings a test needs, and a hook can wrap it in its own `_testkit.js` for helpers specific to it.
 
 GitHub Actions (`.github/workflows/tests-node.yml`) runs the tests with coverage on every pull
 request and on pushes to `main`, posts the results, and updates the badges at the top of this

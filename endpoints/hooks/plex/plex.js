@@ -1,6 +1,6 @@
 "use strict";
 // Plex "now playing" webhook: the endpoint itself. Everything Plex lives in this folder (endpoints/hooks/plex/):
-// this file is the whole feature, and the *.test.js files next to it are its tests (the loader skips them).
+// this file is the whole feature, and the test/ folder beside it holds its tests (the loader skips it).
 //
 //   POST <generated secret path>   Plex posts media.play / media.resume here (multipart: a "payload"
 //                                  field with JSON + the thumbnail as a file, thumb.jpg). The image is

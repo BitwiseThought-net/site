@@ -1,6 +1,6 @@
 "use strict";
 // Startup settings that switch things off or that are ignored with a warning: a too-short API token and a
-// malformed PUBLIC_URL. (The Plex settings are tested in endpoints/hooks/plex/settings.test.js.)
+// malformed PUBLIC_URL. (A hook's own settings are tested in its folder.)
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -12,7 +12,6 @@ before(async () => {
   srv = await startServer({
     API_TOKEN: "too-short-to-be-safe",
     PUBLIC_URL: "bitwisethought.net/not-an-origin",
-    PLEX_WEBHOOK: "off",
   });
   c = client(srv.base);
 });

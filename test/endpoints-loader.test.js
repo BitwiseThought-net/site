@@ -100,20 +100,38 @@ describe("which files are endpoints", () => {
     } finally { await stop(); }
   });
 
+  it("never looks inside a folder named test, tests or __tests__, whatever the files in it are called", async () => {
+    const throws = "throw new Error('nothing inside a test folder may be loaded');";
+    const dir = makeDir({
+      "hooks/demo/demo.js": serving("/demo"),
+      "hooks/demo/test/helper.js": throws,
+      "hooks/demo/test/fixtures/data.js": throws,
+      "hooks/demo/tests/one.js": throws,
+      "hooks/demo/__tests__/two.js": throws,
+      "test/top.js": throws,
+    });
+    assert.deepEqual(discover(dir), [{ rel: "hooks/demo/demo.js", kind: "endpoint" }]);
+  });
+
+  it("a folder merely containing 'test' in its name is still looked at", async () => {
+    const dir = makeDir({ "hooks/contest/contest.js": serving("/contest"), "latest/latest.js": serving("/latest") });
+    assert.deepEqual(discover(dir).map((e) => e.rel), ["hooks/contest/contest.js", "latest/latest.js"]);
+  });
+
   it("a whole folder whose name starts with _ is switched off, tests and all", async () => {
     const dir = makeDir({ "hooks/_demo/demo.js": "throw new Error('must not be loaded');", "hooks/live/live.js": serving("/live") });
     assert.deepEqual(discover(dir), [{ rel: "hooks/live/live.js", kind: "endpoint" }]);
   });
 
   it("lists a file renamed to .disabled but never loads it", async () => {
-    const dir = makeDir({ "a.js": serving("/a"), "plex.js.disabled": "throw new Error('must not be loaded');" });
+    const dir = makeDir({ "a.js": serving("/a"), "demo.js.disabled": "throw new Error('must not be loaded');" });
     assert.deepEqual(discover(dir), [
       { rel: "a.js", kind: "endpoint" },
-      { rel: "plex.js.disabled", kind: "disabled-file" },
+      { rel: "demo.js.disabled", kind: "disabled-file" },
     ]);
-    const { results, stop } = await load({ "plex.js.disabled": "throw new Error('must not be loaded');" });
+    const { results, stop } = await load({ "demo.js.disabled": "throw new Error('must not be loaded');" });
     await stop();
-    assert.deepEqual(results, [{ rel: "plex.js.disabled", status: "disabled", reason: "renamed to .disabled" }]);
+    assert.deepEqual(results, [{ rel: "demo.js.disabled", status: "disabled", reason: "renamed to .disabled" }]);
   });
 
   it("does not follow symbolic links, so a link cannot pull in code from elsewhere", async (t) => {

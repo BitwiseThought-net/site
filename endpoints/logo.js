@@ -1,10 +1,10 @@
 "use strict";
 // GET /api/logo: what should the page show right now? Answers {active:false} (show the normal logo)
 // or {active:true, url, expiry, title?}. The page calls this on load and at each image's expiry.
-// `title` (when the record has one, e.g. Plex records) is what the page shows when hovering the brain.
+// `title` (when the record has one; a hook that writes records may set it) is what the page shows when hovering the brain.
 //
 // Which record? The NEWEST record that has NOT expired. Expired records are skipped, so when a newer,
-// shorter-lived record (say a Plex episode) ends, the older record that is still unexpired (say an
+// shorter-lived record (say one that lasts 25 minutes) ends, the older record that is still unexpired (say an
 // image pushed with a 24 hour expiry) shows again. Only when every record has expired does the page
 // get the normal bits-lines logo.
 
@@ -26,7 +26,7 @@ function cleanTitle(value) {
 
 module.exports = {
   async register(router, ctx) {
-    // Only http(s) URLs or site-relative paths (e.g. /thumb/<id>) are ever handed to the browser.
+    // Only http(s) URLs or site-relative paths (e.g. /media/<id>) are ever handed to the browser.
     // Same rule as seed.js and the records API (lib/record.js): rejects whitespace/control characters,
     // backslashes, "//host" and embedded credentials.
     function safeUrl(value) {

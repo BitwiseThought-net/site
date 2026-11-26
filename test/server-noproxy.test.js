@@ -10,7 +10,7 @@ const { client } = require("../testlib/client");
 const TOKEN = "abcdef0123456789".repeat(3);
 let srv, c;
 before(async () => {
-  srv = await startServer({ API_TOKEN: TOKEN, PLEX_WEBHOOK: "off" });
+  srv = await startServer({ API_TOKEN: TOKEN });
   c = client(srv.base);
 });
 after(() => srv.stop());

@@ -5,5 +5,10 @@ npm-debug.log
 README.md
 .env
 .env.*
-# Tests that sit beside their endpoint (endpoints/hooks/plex/*.test.js) are not part of the image.
+# Beside each endpoint (endpoints/hooks/<name>/) live its tests, test helpers, docs and example settings.
+# None of that is part of the image; only the endpoint code is.
 endpoints/**/*.test.js
+endpoints/**/test/**
+endpoints/**/_testkit.js
+endpoints/**/*.md
+endpoints/**/.env.example

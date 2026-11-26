@@ -1,16 +1,19 @@
 "use strict";
 // Black-box tests of the real server.js with the real endpoints/ folder: the page, static files and the
 // records API. MongoDB is replaced by an in-memory stand-in. GET /api/logo has its own file
-// (server-logo.test.js), and everything about the Plex webhook lives with it in endpoints/hooks/plex/.
+// (server-logo.test.js). Each hook under endpoints/hooks/ has its own tests in its own folder.
 //
 // Keep fewer than 10 requests with a wrong token in this file: a throttle blocks that IP after 10 in a
 // minute (the throttle itself is tested in server-ratelimit.test.js).
 
 const { describe, it, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { startServer } = require("../testlib/start-server");
 const pending = require("../testlib/pending");
 const { client } = require("../testlib/client");
+const { discover } = require("../lib/endpoints");
 
 const TOKEN = "0123456789abcdef".repeat(3); // 48 characters; the minimum is 32
 const ENDPOINT = "/v1/add-record";
@@ -33,13 +36,17 @@ beforeEach(() => srv.clearData());
 const addRecordViaApi = (body, opts = {}) => c.postJson(ENDPOINT, body, { token: TOKEN, ...opts });
 
 describe("startup", () => {
-  it("lists the endpoints it found in endpoints/, with how many routes each added", () => {
+  it("lists every endpoint file it found in endpoints/, with how many routes each added, and nothing failed", () => {
     const text = srv.logs.join("\n");
     assert.match(text, /Endpoints \(endpoints\/\):/);
-    assert.match(text, /loaded {3}hooks\/plex\/plex\.js \(2 routes\)/);
+    const found = discover(path.join(__dirname, "..", "endpoints")).filter((e) => e.kind === "endpoint");
+    assert.ok(found.length >= 2, "at least logo.js and records.js");
+    for (const { rel } of found) {
+      assert.match(text, new RegExp(`(loaded {3}|disabled )${rel.replace(/[.\\/]/g, "\\$&")}`), `${rel} is in the startup summary`);
+    }
     assert.match(text, /loaded {3}logo\.js \(1 route\)/);
     assert.match(text, /loaded {3}records\.js \(1 route\)/);
-    assert.ok(!/failed|disabled {1,}\S+\.js/.test(text.split("Endpoints (endpoints/):")[1].split("Records API")[0]), "nothing failed or disabled");
+    assert.ok(!/ failed /.test(text), "nothing failed to load");
   });
 
   it("creates the index the logo endpoint relies on: records by expiry", () => {
@@ -82,29 +89,23 @@ describe("page and static files", () => {
   });
 
   it("serves nothing outside public/ (source, config, dotfiles, traversal)", async () => {
-    for (const path of [
+    // Every file that exists under endpoints/ (code, tests, docs, helpers of every hook) must be unreachable too.
+    const onDisk = [];
+    (function walk(rel) {
+      for (const e of fs.readdirSync(path.join(__dirname, "..", rel), { withFileTypes: true })) {
+        const r = `${rel}/${e.name}`;
+        if (e.isDirectory()) walk(r); else onDisk.push(`/${r}`);
+      }
+    })("endpoints");
+    assert.ok(onDisk.length >= 3, "endpoints/ has files to try");
+    for (const p of [
       "/server.js", "/seed.js", "/package.json", "/lib/record.js", "/.env", "/.env.example", "/.gitignore",
-      "/Dockerfile", "/docker-compose.yml", "/endpoints/logo.js", "/endpoints/hooks/plex/plex.js", "/endpoints/hooks/plex/plex.test.js", "/endpoints/hooks/plex/README.md", "/endpoints/README.md",
-      "/lib/endpoints.js", "/lib/http.js", "/..%2fserver.js", "/%2e%2e/server.js", "/img/../server.js",
-      "/img/%2e%2e/%2e%2e/server.js", "/..%2f..%2fetc/passwd", "/public/index.html",
+      "/Dockerfile", "/docker-compose.yml", "/lib/endpoints.js", "/lib/http.js", "/..%2fserver.js", "/%2e%2e/server.js",
+      "/img/../server.js", "/img/%2e%2e/%2e%2e/server.js", "/..%2f..%2fetc/passwd", "/public/index.html", ...onDisk,
     ]) {
-      const res = await c.get(path);
-      assert.equal(res.status, 404, `${path} should not be served`);
+      const res = await c.get(p);
+      assert.equal(res.status, 404, `${p} should not be served`);
     }
-  });
-
-  it("answers a broken percent-encoding in a route with a generic JSON error, never internal details", async () => {
-    const res = await c.get("/thumb/%E0%A4%A");
-    assert.match(res.headers.get("content-type"), /^application\/json/);
-    const body = await res.json();
-    assert.deepEqual(body, { error: "Internal error" });
-    assert.ok(srv.logs.some((l) => l.includes("Unhandled error:")), "logged for the owner");
-  });
-
-  // Review finding F18: that same request should be a client error (400 or 404), not a 500 and a log line.
-  it("treats a broken percent-encoding as a bad request, not a server error", pending("F18"), async () => {
-    const res = await c.get("/thumb/%E0%A4%A");
-    assert.ok(res.status === 400 || res.status === 404, `got ${res.status}`);
   });
 
   it("has no directory listing", async () => {

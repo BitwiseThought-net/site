@@ -88,7 +88,7 @@ test("normalizeUrl", async (t) => {
     assert.equal(normalizeUrl("https://example.com/a.png"), "https://example.com/a.png");
     assert.equal(normalizeUrl("http://example.com/a.png?x=1&y=2"), "http://example.com/a.png?x=1&y=2");
     assert.equal(normalizeUrl("/test/teapot.png"), "/test/teapot.png");
-    assert.equal(normalizeUrl("/thumb/0123456789abcdef0123456789abcdef"), "/thumb/0123456789abcdef0123456789abcdef");
+    assert.equal(normalizeUrl("/media/0123456789abcdef0123456789abcdef"), "/media/0123456789abcdef0123456789abcdef");
   });
 
   await t.test("accepts an upper-case scheme", () => {

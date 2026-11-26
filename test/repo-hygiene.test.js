@@ -25,7 +25,7 @@ const SECRET_PATTERNS = [
   ["API key (sk-...)", /\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}/],
   ["JSON web token", /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/],
   ["MongoDB URI with a password", /mongodb(?:\+srv)?:\/\/[^\s:@/]+:[^\s@/]+@/],
-  ["the real Plex webhook path", /\/hooks\/plex\/[0-9a-f]{32}\b/],
+  ["a webhook URL with its secret path", /\/hooks\/[a-z0-9_-]+\/[0-9a-f]{32}\b/],
   ["a secret assigned a long value", /\b(?:API_TOKEN|[A-Z_]*PASSWORD|[A-Z_]*SECRET|[A-Z_]*PASSWD)\s*[=:]\s*["']?[A-Za-z0-9+/_=-]{16,}/],
 ];
 
@@ -74,7 +74,7 @@ describe("secrets and personal data", () => {
       "API key (sk-...)": "s" + "k-" + "a".repeat(30),
       "JSON web token": ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "abcDEF123_-xyz"].join("."),
       "MongoDB URI with a password": "mongodb://admin:" + "hunter2@db:27017",
-      "the real Plex webhook path": "https://example.com/hooks/plex/" + "0123456789abcdef".repeat(2),
+      "a webhook URL with its secret path": "https://example.com/hooks/demo/" + "0123456789abcdef".repeat(2),
       "a secret assigned a long value": "API_TOKEN=" + "a1b2c3d4".repeat(4),
     };
     for (const [name, sample] of Object.entries(samples)) {
@@ -85,8 +85,8 @@ describe("secrets and personal data", () => {
   it("the scanner leaves harmless text alone", () => {
     for (const text of [
       "API_TOKEN=", "API_TOKEN=<your token here>", "# Generate one with: openssl rand -hex 32",
-      "mongodb://mongo:27017", "mongodb://localhost:27017", "https://<your-site>/hooks/plex/<32 hex>",
-      "PLEX_ACCOUNT=", "the password field", "docker compose logs | grep \"Plex webhook\"",
+      "mongodb://mongo:27017", "mongodb://localhost:27017", "https://<your-site>/hooks/demo/<32 hex>",
+      "DEMO_ACCOUNT=", "the password field", "docker compose logs | grep \"webhook\"",
     ]) assert.deepEqual(scanText(text), [], text);
   });
 });
@@ -118,24 +118,27 @@ describe("Dockerfile", () => {
     for (const dir of ["lib", "endpoints", "public"]) assert.ok(fs.statSync(path.join(ROOT, dir)).isDirectory(), dir);
   });
 
-  it("keeps the tests that sit beside endpoints out of the image", () => {
-    // Applies each .dockerignore pattern (with ** and *) to the test files that really exist under endpoints/.
+  it("ships only runtime code from endpoints/: no tests, test helpers, docs or example settings", () => {
+    // Applies each .dockerignore pattern (with ** and *) to the files that really exist under endpoints/.
     const toRegex = (pattern) => new RegExp("^" + pattern.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m) => (
       m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : m === "?" ? "[^/]" : "\\" + m
     )) + "$");
-    const patterns = read(".dockerignore").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map(toRegex);
     const star = toRegex("endpoints/**/*.test.js");
-    assert.ok(star.test("endpoints/hooks/plex/plex.test.js") && star.test("endpoints/logo.test.js"), "matches nested and top-level tests");
-    assert.ok(!star.test("endpoints/hooks/plex/plex.js") && !star.test("endpoints/hooks/plex/plex.test.json"), "does not match endpoint code");
-    const tests = [];
+    assert.ok(star.test("endpoints/hooks/demo/demo.test.js") && star.test("endpoints/logo.test.js"), "matches nested and top-level tests");
+    assert.ok(!star.test("endpoints/hooks/demo/demo.js") && !star.test("endpoints/hooks/demo/demo.test.json"), "does not match endpoint code");
+    const patterns = read(".dockerignore").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map(toRegex);
+    const shipped = [];
     (function find(rel) {
       for (const e of fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
         const r = `${rel}/${e.name}`;
-        if (e.isDirectory()) find(r); else if (e.name.endsWith(".test.js")) tests.push(r);
+        if (e.isDirectory()) find(r); else if (!patterns.some((re) => re.test(r))) shipped.push(r);
       }
     })("endpoints");
-    assert.ok(tests.length > 0, "there are tests beside the endpoints");
-    for (const t of tests) assert.ok(patterns.some((re) => re.test(t)), `${t} would be copied into the image`);
+    assert.ok(shipped.includes("endpoints/logo.js") && shipped.includes("endpoints/records.js"), shipped.join(", "));
+    for (const f of shipped) {
+      assert.match(f, /\.js$/, `${f} is not code`);
+      assert.doesNotMatch(f, /\.test\.js$|\/_testkit\.js$/, `${f} is test code`);
+    }
   });
 
   it("does not leave .env or version-control data in the build context", () => {
@@ -328,7 +331,8 @@ describe("GitHub workflows", () => {
 
 describe("endpoints/hooks/ layout", () => {
   const hooksDir = path.join(ROOT, "endpoints", "hooks");
-  const entries = fs.readdirSync(hooksDir, { withFileTypes: true });
+  // Git does not keep an empty folder, so with every hook removed there may be no endpoints/hooks/ at all.
+  const entries = fs.existsSync(hooksDir) ? fs.readdirSync(hooksDir, { withFileTypes: true }) : [];
   const folders = entries.filter((e) => e.isDirectory() && !/^[._]/.test(e.name));
 
   it("has no hook file loose in endpoints/hooks/ (each hook gets a folder of its own)", () => {
@@ -336,22 +340,29 @@ describe("endpoints/hooks/ layout", () => {
     assert.deepEqual(loose, []);
   });
 
-  it("has at least the Plex hook", () => {
-    assert.ok(folders.some((f) => f.name === "plex"));
-  });
-
   for (const folder of folders) {
     describe(`hooks/${folder.name}/`, () => {
       const files = fs.readdirSync(path.join(hooksDir, folder.name));
-      const tests = files.filter((f) => f.endsWith(".test.js"));
+      const testDir = path.join(hooksDir, folder.name, "test");
+      const tests = fs.existsSync(testDir) ? fs.readdirSync(testDir).filter((f) => f.endsWith(".test.js")) : [];
       const code = files.filter((f) => f.endsWith(".js") && !f.endsWith(".test.js") && !/^[._]/.test(f));
 
       it(`has its endpoint in ${folder.name}.js`, () => {
         assert.ok(code.includes(`${folder.name}.js`), `expected ${folder.name}.js, found ${code.join(", ") || "no .js files"}`);
       });
 
-      it("has its own tests in the same folder", () => {
-        assert.ok(tests.length > 0, "no *.test.js files");
+      it("has its own tests in a test/ folder inside it", () => {
+        assert.ok(tests.length > 0, "no *.test.js files in test/");
+      });
+
+      it("keeps every test file in test/, none loose beside the endpoint", () => {
+        assert.deepEqual(files.filter((f) => f.endsWith(".test.js")), []);
+      });
+
+      it("keeps only test files and test data in test/ (helpers shared by its tests sit beside the endpoint as _testkit.js)", () => {
+        // Node runs every .js file inside a folder named test as a test, so a helper there would count as a (empty) test.
+        const stray = fs.existsSync(testDir) ? fs.readdirSync(testDir).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js")) : [];
+        assert.deepEqual(stray, []);
       });
 
       it("has a README.md saying what is in the folder", () => {
@@ -360,7 +371,7 @@ describe("endpoints/hooks/ layout", () => {
     });
   }
 
-  it("keeps hook tests out of test/ (that folder is for the server and shared code)", () => {
+  it("keeps hook tests out of the root test/ folder (that one is for the server and shared code)", () => {
     for (const folder of folders) {
       const misplaced = fs.readdirSync(path.join(ROOT, "test")).filter((f) => f.toLowerCase().includes(folder.name));
       assert.deepEqual(misplaced, [], `tests for the ${folder.name} hook belong in endpoints/hooks/${folder.name}/`);

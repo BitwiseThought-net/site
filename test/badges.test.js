@@ -34,7 +34,7 @@ describe("summarizeJunit", () => {
   it("is not confused by '>' or '/>' inside a test name (Node escapes '<' but not '>')", () => {
     const xml = [
       "<testsuites>",
-      '\t<testcase name="makes /hooks/plex/&lt;32 hex> path" time="0" classname="test"/>',
+      '\t<testcase name="makes /hooks/demo/&lt;32 hex> path" time="0" classname="test"/>',
       '\t<testcase name="self closing /> in the name" time="0" classname="test"/>',
       '\t<testcase name="it\'s fine > here" time="0" classname="test"><failure message="x > y"/></testcase>',
       '\t<testcase name="after" time="0" classname="test"/>',

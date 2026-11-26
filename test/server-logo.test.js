@@ -15,7 +15,7 @@ const past = (ms = 1000) => new Date(Date.now() - ms);
 
 let srv, c;
 before(async () => {
-  srv = await startServer({ PLEX_WEBHOOK: "off" });
+  srv = await startServer();
   c = client(srv.base);
 });
 after(() => srv.stop());
@@ -125,7 +125,7 @@ describe("the hover title", () => {
     assert.equal((await logo()).title, "The Show - Pilot");
   });
 
-  it("is left out when there is none, so non-Plex records carry no label", async () => {
+  it("is left out when there is none, so records without a title carry no label", async () => {
     await srv.addRecord({ url: "https://example.com/a.png", expiry: future() });
     assert.ok(!("title" in (await logo())));
   });

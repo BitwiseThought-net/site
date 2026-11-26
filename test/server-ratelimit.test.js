@@ -16,7 +16,7 @@ const FAILURE_LIMIT = 10;
 
 let srv, c;
 before(async () => {
-  srv = await startServer({ API_TOKEN: TOKEN, PLEX_WEBHOOK: "off", TRUST_PROXY: "1" });
+  srv = await startServer({ API_TOKEN: TOKEN, TRUST_PROXY: "1" });
   c = client(srv.base);
 });
 after(() => srv.stop());
