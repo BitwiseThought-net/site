@@ -76,8 +76,8 @@ Cost model: N open tabs x 2 requests/minute. Each request is one indexed single-
 Add a short in-memory cache (1 to 2 seconds) of the latest-record lookup in `endpoints/logo.js`, with in-flight
 de-duplication, so many tabs polling do not each hit MongoDB. Keep `Cache-Control: no-store` on the
 response. Always evaluate expiry per request against the current time (cache the document, not the
-`active` verdict). Invalidate the cache inside every path that writes or expires a record (`endpoints/records.js` and any hook that
-writes records) so new records appear immediately. Endpoint files are isolated from each other, so share the cache
+`active` verdict). Invalidate the cache inside every path that writes or expires a record (`endpoints/mind.js`, `endpoints/background.js` and any hook that
+writes records; the page's answer now comes from two tables, so cache each table's newest usable record) so new records appear immediately. Endpoint files are isolated from each other, so share the cache
 through a small module in `lib/` (or a function on `ctx`) rather than by requiring one endpoint from another, and
 make that function part of what `endpoints/README.md` tells hook authors.
 

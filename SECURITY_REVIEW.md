@@ -24,7 +24,7 @@ Hook-specific findings (F9, F10, F11 part 2, F14, F16 and the F18 trigger) are k
 - `server.js` (84 lines) does only generic work: settings, static files, the database connection, error handling. It hands the `endpoints/` folder to `lib/endpoints.js`, which `require`s every `*.js` file in it (subfolders included, names starting with `_` or `.` skipped, `*.js.disabled` listed but not loaded). Each file exports `register(router, ctx)` and optionally `enabled(ctx)`. A file that fails is reported and skipped; one that claims an already-served method and path is refused; `ctx.fatal()` stops the server.
 - Endpoints in the repository:
   - `endpoints/logo.js`: `GET /api/logo`. Returns `{active, url, expiry, title?}` for the newest unexpired record with a safe URL; otherwise `{active:false}`. The page loads `url` into an `<img>` and shows `title` as a hover label (`textContent`, never HTML).
-  - `endpoints/records.js`: `POST <API_ENDPOINT>` (default `/api/records`), bearer token (`API_TOKEN`, 32+ characters; 503 while unset), JSON body of at most 4 KB with only `url` and `expiry`.
+  - `endpoints/mind.js` and `endpoints/background.js`: `POST <API_ENDPOINT>` (default `/api/mind`) and `POST <API_BACKGROUND_ENDPOINT>` (default `/api/background`), both implemented in `lib/record-api.js`: bearer token (`API_TOKEN`, 32+ characters; 503 while unset), JSON body of at most 4 KB with only `url`, `expiry` and `title`. The two share one token and one failed-attempt throttle, so a second endpoint does not widen the guessing budget.
   - `endpoints/hooks/<name>/`: one folder per hook (webhooks and other integrations) with its code, `README.md`, `.env.example`, tests and, where relevant, its own `SECURITY_REVIEW.md` and `FUTURE_IDEAS.md`. Hooks add routes of their own and may store their own secrets and collections; read the hook's folder for what it does.
 - Records are also written by `seed.js` and `scripts/add-record.sh` (`docker compose exec`).
 - Secrets: `API_TOKEN` (`.env`). Hooks may generate and store secrets of their own (documented in their folders).
@@ -129,7 +129,7 @@ Severity is relative to server exposure. Each finding gives status, location, pr
   2. At minimum bind it to the local machine and reach it through an SSH tunnel: `ports: ["127.0.0.1:6969:3000"]`.
   3. Pin the image to a version and digest (for example `abdullahmia/compooss:1.20.0@sha256:<digest>`), never `:latest`.
   4. Add MongoDB authentication (F4) so a console on the network is not an open door.
-  5. If port 6969 was ever reachable from outside: rotate every secret a hook stores (its README says how), look through the collections (`logo_overrides` and each hook's own) for entries you did not make, and check the Mongo volume for dropped collections.
+  5. If port 6969 was ever reachable from outside: rotate every secret a hook stores (its README says how), look through the collections (`mind`, `background`, the old `logo_overrides` if it was never renamed, and each hook's own) for entries you did not make, and check the Mongo volume for dropped collections.
 - Tests: `test/repo-hygiene.test.js` has "no helper service is published beyond the local machine" and "every image is pinned to a version, not :latest or untagged", both skipped until fixed (`pending("F17")`). A third test already passes and keeps MongoDB itself from being published on all interfaces.
 - Verify: from another machine, `curl -m 5 -I http://<server>:6969` fails; `docker compose config` shows the loopback binding or the profile.
 
@@ -153,7 +153,7 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 - Location: `endpoints/logo.js` (`GET /api/logo`), and any other public endpoint that reads the database (a hook's review lists its own).
 - Improved since review 2: `/api/logo` now asks only for records that can still be live (`expiry > now`, plus string-typed expiries), uses an `expiry` index, and stops after 500 examined records, so a large pile of expired records is no longer read. (Test: "asks the database for live records only".)
 - Still open: both endpoints are unauthenticated and uncached on the server, so a flood of requests is multiplied into database queries (pool maximum 10). The 500-record cap also means 500 or more newer records with unusable URLs hide an older good one; that needs database write access and is informational.
-- Fix: cache the latest usable record for a few seconds in memory. **Cache the record, not the `active` verdict**, so expiry is still evaluated against the current time on every request. Invalidate the cache from every path that writes a record (`records.js` and any hook) through a small shared module in `lib/` or a hook on `ctx` (endpoint files should not require each other). De-duplicate in-flight lookups. `FUTURE_IDEAS.md` describes the same design.
+- Fix: cache the latest usable record for a few seconds in memory. **Cache the record, not the `active` verdict**, so expiry is still evaluated against the current time on every request. Invalidate the cache from every path that writes a record (`mind.js`, `background.js` and any hook) through a small shared module in `lib/` or a hook on `ctx` (endpoint files should not require each other). De-duplicate in-flight lookups. `FUTURE_IDEAS.md` describes the same design.
 
 ```js
 let cache = { at: 0, found: null, inflight: null };
@@ -217,7 +217,7 @@ bitwisethought-net:
 
 ### F11 (low, open): the wrong-token throttle can lock out the owner
 
-- **A valid token is throttled too.** `requireToken()` in `endpoints/records.js` checks the per-IP failure counter before the token. After 10 wrong tokens, the correct token from the same IP also gets 429 (test: `server-ratelimit.test.js`). Behind a reverse proxy without `TRUST_PROXY`, every client shares the proxy's IP, so any visitor sending 10 bad requests a minute locks the owner out. With `TRUST_PROXY=true` (instead of a hop count such as `1`) clients could spoof `X-Forwarded-For`; with `TRUST_PROXY` unset a spoofed header is ignored (tested). Fix: accept a correct token first; throttle only wrong guesses (a 32+ character token cannot be guessed):
+- **A valid token is throttled too.** `requireToken()` in `lib/record-api.js` checks the per-IP failure counter before the token (one counter for both record endpoints). After 10 wrong tokens, the correct token from the same IP also gets 429 (test: `server-ratelimit.test.js`). Behind a reverse proxy without `TRUST_PROXY`, every client shares the proxy's IP, so any visitor sending 10 bad requests a minute locks the owner out. With `TRUST_PROXY=true` (instead of a hop count such as `1`) clients could spoof `X-Forwarded-For`; with `TRUST_PROXY` unset a spoofed header is ignored (tested). Fix: accept a correct token first; throttle only wrong guesses (a 32+ character token cannot be guessed):
 
 ```js
 const m = /^Bearer\s+(\S+)$/i.exec(req.get("authorization") || "");
@@ -225,7 +225,7 @@ if (m && tokenMatches(m[1])) return next();   // a correct token is never thrott
 const wait = secondsBlocked(req.ip);
 if (wait) { res.set("Retry-After", String(wait)); return res.status(429).json({ error: "Too many failed attempts; try again later" }); }
 recordFailure(req.ip);
-res.set("WWW-Authenticate", 'Bearer realm="records"');
+res.set("WWW-Authenticate", 'Bearer realm="mind"');
 return res.status(401).json({ error: "Missing or invalid token" });
 ```
 
@@ -323,7 +323,7 @@ junit.xml
 
 ### F19 (informational, NEW): the endpoint loader runs any `.js` file in `endpoints/` with full database access
 
-- Location: `lib/endpoints.js`, `ctx` in `server.js` (`ctx.db`, `ctx.collection()`, `ctx.records()`), `README.md` and `endpoints/README.md` (which suggest bind-mounting `./endpoints`).
+- Location: `lib/endpoints.js`, `ctx` in `server.js` (`ctx.db`, `ctx.collection()`, `ctx.mind()`, `ctx.background()`), `README.md` and `endpoints/README.md` (which suggest bind-mounting `./endpoints`).
 - What is good: only regular `.js` files are loaded (symbolic links, `_` and `.` names, `node_modules`, `*.disabled` and other extensions are skipped; tested), a failing file cannot take the site down or leave stray routes, route clashes are refused with secrets masked in the message, and only `ctx.fatal()` stops the server. Because the Dockerfile copies `endpoints/` as root and the app runs as `node`, a compromised app process cannot add or change endpoint files in the image.
 - What to know: anyone who can write a `.js` file into the folder gets code execution inside the container, with the database connection and all environment variables (including `API_TOKEN`). That is the intended design, so the folder must be as protected as the source code. Specifically: do not bind-mount `./endpoints` into a production container from a location other users can write; prefer rebuilding the image; add `read_only: true` (F5). An endpoint can also add middleware (`router.use(...)`) that applies to every request after it, and the loader's conflict check only compares routes, not middleware. A failed endpoint is skipped, so a security-relevant endpoint that fails to load leaves the site running without it; read the `failed` lines in the startup log after changes.
 - Tests: `test/endpoints-loader.test.js` (29 tests) covers file discovery, ignored names and test folders, symlinks, `enabled()`, isolation of failures, route conflicts, fatal errors and the startup summary.

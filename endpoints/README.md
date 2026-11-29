@@ -28,7 +28,7 @@ module.exports = {
   // required (may be async): add routes to `router`, an express.Router just for this file
   register(router, ctx) {
     router.get("/hello", ctx.util.safe(async (req, res) => {
-      const latest = await ctx.records().find().sort({ _id: -1 }).limit(1).next();
+      const latest = await ctx.mind().find().sort({ _id: -1 }).limit(1).next();
       res.json({ hello: "world", latest });
     }));
   },
@@ -43,9 +43,10 @@ module.exports = {
 |----------|---------|
 | `ctx.db` | the MongoDB database |
 | `ctx.collection(name)` | a collection in it |
-| `ctx.records()` | the records collection the page reads from (it shows the newest unexpired record) |
+| `ctx.mind()` | the `mind` collection: records for the brain (the page shows the newest unexpired one) |
+| `ctx.background()` | the `background` collection: records for the area behind the head (same rule). Both hold `{url, expiry, createdAt, source, title?}`. `ctx.records()` from before the rename no longer exists: use `ctx.mind()` |
 | `ctx.config` | `defaultExpiry` (text), `defaultExpiryMs`, `publicUrl` (from `.env`; may be empty) |
-| `ctx.util` | `safe(handler)` wraps async handlers so a throw becomes a JSON 500; `jsonErrorHandler`; `parseDuration`, `parseExpiry`, `normalizeUrl` (the shared record validation, `lib/record.js`) |
+| `ctx.util` | `safe(handler)` wraps async handlers so a throw becomes a JSON 500; `jsonErrorHandler`; `parseDuration`, `parseExpiry`, `normalizeUrl`, `cleanTitle`, `normalizeTitle` (the shared record validation, `lib/record.js`) |
 | `ctx.fatal(message)` | `throw ctx.fatal("...")` stops the whole server with that message (use for a configuration mistake) |
 
 Read your own settings from `process.env` (document them in your folder's `.env.example` if it is a hook, otherwise in the root one). Use only `ctx` and `lib/` for shared

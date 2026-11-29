@@ -23,7 +23,7 @@ describe("with the Plex webhook switched off", () => {
 
   it("still serves the other endpoints", async () => {
     assert.ok(srv.logs.some((l) => /loaded {3}logo\.js/.test(l)));
-    assert.ok(srv.logs.some((l) => /loaded {3}records\.js/.test(l)));
+    assert.ok(srv.logs.some((l) => /loaded {3}mind\.js/.test(l)));
     assert.equal((await c.get("/api/logo")).status, 200);
   });
 

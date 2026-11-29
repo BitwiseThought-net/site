@@ -7,11 +7,15 @@ const { MongoClient } = require("mongodb");
 const record = require("./lib/record");
 const { safe, jsonErrorHandler, parsePublicUrl } = require("./lib/http");
 const { loadEndpoints } = require("./lib/endpoints");
+const { renameTable, LEGACY_MIND_TABLE } = require("./lib/migrate");
 
 const PORT = process.env.PORT || 8181;
 const MONGO_URI = process.env.MONGO_URI || "mongodb://localhost:27017";
 const DB_NAME = process.env.MONGO_DB || "bitwisethought";
-const COLLECTION = process.env.MONGO_COLLECTION || "logo_overrides";
+// The two tables the page reads: "mind" fills the brain, "background" fills the area behind the head.
+const DEFAULT_MIND_TABLE = "mind";
+const MIND_TABLE = process.env.MONGO_COLLECTION || DEFAULT_MIND_TABLE;
+const BACKGROUND_TABLE = process.env.MONGO_BACKGROUND_COLLECTION || "background";
 
 // Settings shared by every endpoint (from the container's .env file).
 const DEFAULT_EXPIRY = (process.env.DEFAULT_EXPIRY || "24h").trim();
@@ -65,12 +69,15 @@ client
   })
   .then(async () => {
     const db = client.db(DB_NAME);
+    // The "mind" table used to be called "logo_overrides": carry existing records over (only with the default name).
+    if (MIND_TABLE === DEFAULT_MIND_TABLE) await renameTable(db, LEGACY_MIND_TABLE, MIND_TABLE);
     // What every endpoint receives as its second argument. Endpoint files use only this, so they can
     // live at any depth in the folder.
     const ctx = {
       db,
       collection: (name) => db.collection(name),
-      records: () => db.collection(COLLECTION), // the collection the page reads its records from
+      mind: () => db.collection(MIND_TABLE), // records for the brain
+      background: () => db.collection(BACKGROUND_TABLE), // records for the area behind the head
       config: { defaultExpiry: DEFAULT_EXPIRY, defaultExpiryMs, publicUrl: publicUrl.url },
       util: { ...record, safe, jsonErrorHandler },
       fatal: (message) => Object.assign(new Error(message), { fatal: true }),

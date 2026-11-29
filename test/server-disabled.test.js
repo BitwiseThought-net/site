@@ -17,18 +17,22 @@ before(async () => {
 });
 after(() => srv.stop());
 
-describe("records API with a token under 32 characters", () => {
-  it("stays disabled and says so at startup", () => {
-    assert.ok(srv.logs.some((l) => /Records API: POST \/api\/records \(disabled until API_TOKEN is set \(at least 32 characters\)\)/.test(l)), srv.logs.join("\n"));
+describe("record APIs with a token under 32 characters", () => {
+  it("stay disabled and say so at startup", () => {
+    assert.ok(srv.logs.some((l) => /Mind API: POST \/api\/mind \(disabled until API_TOKEN is set \(at least 32 characters\)\)/.test(l)), srv.logs.join("\n"));
+    assert.ok(srv.logs.some((l) => /Background API: POST \/api\/background \(disabled until API_TOKEN is set \(at least 32 characters\)\)/.test(l)), srv.logs.join("\n"));
   });
 
-  it("answers 503 for every request, even one carrying that very token", async () => {
-    for (const token of ["too-short-to-be-safe", "anything", undefined]) {
-      const res = await c.postJson("/api/records", { url: "https://example.com/a.png" }, { token });
-      assert.equal(res.status, 503);
-      assert.match((await res.json()).error, /API_TOKEN/);
+  it("answer 503 for every request, even one carrying that very token", async () => {
+    for (const path of ["/api/mind", "/api/background"]) {
+      for (const token of ["too-short-to-be-safe", "anything", undefined]) {
+        const res = await c.postJson(path, { url: "https://example.com/a.png" }, { token });
+        assert.equal(res.status, 503, path);
+        assert.match((await res.json()).error, /API_TOKEN/);
+      }
     }
     assert.equal(srv.records().length, 0);
+    assert.equal(srv.background().length, 0);
   });
 });
 

@@ -1,5 +1,5 @@
 "use strict";
-// The records API may be put on any path, including one that another endpoint already uses with a
+// The mind API may be put on any path, including one that another endpoint already uses with a
 // different method: the loader only refuses two endpoints that claim the same METHOD and path.
 
 const { describe, it, before, after } = require("node:test");
@@ -17,7 +17,7 @@ after(() => srv.stop());
 
 describe("API_ENDPOINT=/api/logo", () => {
   it("starts, because POST /api/logo and GET /api/logo are different routes", () => {
-    assert.ok(srv.logs.some((l) => /loaded {3}records\.js/.test(l)), srv.logs.join("\n"));
+    assert.ok(srv.logs.some((l) => /loaded {3}mind\.js/.test(l)), srv.logs.join("\n"));
     assert.ok(!srv.logs.some((l) => l.startsWith("error:")), "no endpoint failed");
   });
 
