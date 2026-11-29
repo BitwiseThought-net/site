@@ -19,8 +19,9 @@ remove the `mongo` service and `depends_on`, and set `MONGO_URI` on the app.
     npm install
     MONGO_URI="mongodb://localhost:27017" npm start      # http://localhost:8181
 
-Env vars: MONGO_URI, MONGO_DB (bitwisethought), MONGO_COLLECTION (logo_overrides), PORT (8181), plus the
-records-API settings in `.env` (API_ENDPOINT, API_TOKEN, DEFAULT_EXPIRY, TRUST_PROXY; see below).
+Env vars: MONGO_URI, MONGO_DB (bitwisethought), MONGO_COLLECTION (mind), MONGO_BACKGROUND_COLLECTION (background),
+PORT (8181), plus the record-API settings in `.env` (API_ENDPOINT, API_BACKGROUND_ENDPOINT, API_TOKEN, DEFAULT_EXPIRY,
+TRUST_PROXY; see below).
 
 ## Endpoints: one file each, loaded automatically
 `server.js` only does the generic work (settings, static files, the database connection, error handling). Every
@@ -30,7 +31,9 @@ endpoint lives in its own file under `endpoints/`, and `server.js` never names t
 | file | endpoint |
 |------|----------|
 | `endpoints/logo.js` | `GET /api/logo`, what the page should show right now |
-| `endpoints/records.js` | `POST <API_ENDPOINT>`, add a record with a bearer token |
+| `endpoints/mind.js` | `POST <API_ENDPOINT>` (default `/api/mind`), add a record for the brain, with a bearer token |
+| `endpoints/background.js` | `POST <API_BACKGROUND_ENDPOINT>` (default `/api/background`), add a record for the area behind the head, with a bearer token |
+| `lib/record-api.js` | not an endpoint: the code the two record endpoints share (token check, throttle, validation) |
 | `endpoints/hooks/<name>/` | one folder per hook (a webhook or other integration): its code (`<name>.js`), `README.md`, `.env.example` for its settings, and its tests. Whatever folders are there are loaded; see "Hooks" below |
 
 **Add** an endpoint: drop a `*.js` file into `endpoints/` (subfolders are fine). A hook gets a folder of its own under
@@ -45,9 +48,10 @@ everything in it. Files load in alphabetical order (prefix `10-`, `20-` to contr
 The startup log lists what was found:
 
     Endpoints (endpoints/):
+      loaded   background.js (1 route)
       loaded   hooks/<name>/<name>.js (2 routes)
       loaded   logo.js (1 route)
-      loaded   records.js (1 route)
+      loaded   mind.js (1 route)
 
 A file that fails to load, throws while registering, or claims a route another file already serves is reported
 (`failed ... - reason`) and skipped; the site and the other endpoints keep running. A file can also switch itself
@@ -55,36 +59,65 @@ off from `.env` (each hook documents its own switch). With Docker the folder is 
 adding, removing or renaming a file needs `docker compose up -d --build` (or bind-mount `./endpoints` into `/app/endpoints`
 and `docker compose restart bitwisethought-net`). See `endpoints/README.md` for how to write an endpoint file.
 
-## Record format, and which record the page shows
-    { "url": "https://example.com/bits.png", "expiry": ISODate("2026-12-01T00:00:00Z") }
+## The picture has two layers: mind and background
+Two MongoDB tables feed the page, each filling its own area. They are independent: each has its own records,
+its own expiry, and its own default.
 
-`expiry` may be a BSON Date or an ISO-8601 string. Test with:
-    node seed.js https://example.com/bits.png 24h
+| table | fills | default (no live record) | endpoint |
+|-------|-------|--------------------------|----------|
+| `mind` | the brain, tilted 16 degrees like the digit rows | the bits lines | `POST /api/mind` |
+| `background` | the black area inside the white border and outside the white head, **not rotated** | the plain black disc | `POST /api/background` |
 
-**The page shows the newest record that has not expired.** Expired records are skipped, so records stack up like
-layers: push an image with a 24 hour expiry, then push another with a 30 minute expiry, and the page shows the second;
-when its record expires the first image shows again (it is still unexpired), and only when every record
-has expired do you get the normal bits-lines logo. A newer record always takes priority over an older one while it
-is live, whether it expires sooner or later. Records whose URL fails validation are skipped as well, never allowed
-to hide an older good one. (If you want to cancel an image early, set that record's `expiry` to a past date.)
+Records in both tables look the same:
 
-**Hover label.** Moving the mouse over the visible brain shows the record's `title` in a small label. The default
-bits-lines logo never has one, and neither does a record without a title. A hook that writes records can set a title;
-records added through the API or `add-record.sh` do not carry a title at the moment, so they show no label. Only the visible brain counts: not the head, the circle, or the part of the brain tucked under the head.
-Touch screens have no hover, so they get no label (screen readers get the title through the logo's `aria-label`). The
-server cleans titles (control and text-direction characters become spaces, 200 characters at most) and the page
-shows them as plain text, never as HTML.
+    { "url": "https://example.com/pic.png", "expiry": ISODate("2026-12-01T00:00:00Z"),
+      "createdAt": ISODate(...), "source": "api", "title": "optional hover label" }
 
-## How the image is shown ("what's on my mind")
-Any image works, at any size or aspect ratio. The page scales it to completely cover the brain
-(object-fit: cover, centred), tilts it 16 degrees clockwise like the original digit rows, and clips
-it to the brain's own shape. The scaling box is the brain cutout's bounding box measured along the
-tilted axes, plus a small margin, so the image's outer edge can never show inside the brain: a
-short, wide image is scaled up until it covers the brain's height and the extra width is cropped,
-and a tall image likewise. Whatever is cropped or overflows is hidden under the white head layer.
-Transparent areas inside an image (e.g. PNG backgrounds) still show black, as they are image content.
-To show the whole image instead (with possible empty bands), change `cover` to `contain` in
+`url` and `expiry` are required (the API fills in `createdAt` and `source`, and `title` only when one was sent).
+`expiry` may be a BSON Date or an ISO-8601 string. `node seed.js https://example.com/bits.png 24h` adds a record to
+the mind table from the command line.
+
+**For each layer the page shows the newest record in its table that has not expired.** Expired records are skipped, so
+records stack up like layers: push an image with a 24 hour expiry, then push another with a 30 minute expiry, and the
+page shows the second; when its record expires the first image shows again (it is still unexpired), and only when every
+record in that table has expired does the layer go back to its default. A newer record always takes priority over an
+older one while it is live, whether it expires sooner or later. Records whose URL fails validation are skipped as well,
+never allowed to hide an older good one. (To cancel an image early, set that record's `expiry` to a past date.) The two
+layers never affect each other: an expired background leaves the brain alone, and the other way round.
+
+**Hover label.** Moving the mouse over the visible brain shows the mind record's `title`; moving it over the visible
+background shows the background record's `title`. Each layer has its own title, and a layer with no title (the default
+look, or a record sent without one) shows no label. Only the visible areas count: not the head, the white ring, or the
+part of the brain tucked under the head. Touch screens have no hover, so they get no label (screen readers get the
+titles through the logo's `aria-label`). The server cleans titles (control and text-direction characters become spaces,
+200 characters at most) and the page shows them as plain text, never as HTML. A hook that writes records can set a title
+too; `add-record.sh` does not.
+
+## How the images are shown
+**Mind ("what's on my mind").** Any image works, at any size or aspect ratio. The page scales it to completely cover
+the brain (object-fit: cover, centred), tilts it 16 degrees clockwise like the original digit rows, and clips it to the
+brain's own shape. The scaling box is the brain cutout's bounding box measured along the tilted axes, plus a small
+margin, so the image's outer edge can never show inside the brain: a short, wide image is scaled up until it covers the
+brain's height and the extra width is cropped, and a tall image likewise. Whatever is cropped or overflows is hidden
+under the white head layer. Transparent areas inside an image (e.g. PNG backgrounds) show black.
+
+**Background.** Any image works here too, and is **not rotated**. It is scaled to completely cover the black disc's
+bounding square (centred, object-fit: cover, so edges may be cropped) and clipped to the disc's own shape, so it can
+never spill past the white border. The white head and the white ring are drawn over it. A black layer in the brain's
+shape sits between the two, so a transparent mind image shows black in the brain, never the background.
+
+To show a whole image instead of filling its area (with possible empty bands), change `cover` to `contain` in
 `public/index.html`.
+
+## Upgrading from the old names
+- The mind table was called `logo_overrides`. On startup, if `logo_overrides` exists and `mind` does not, it is renamed
+  (records and index move with it, nothing is copied or lost); the log says so. If both exist, the old one is left
+  untouched with a warning, and only `mind` is read. A custom `MONGO_COLLECTION` is never renamed.
+- The mind endpoint was `POST /api/records`; it is now `POST /api/mind`, and `/api/records` returns 404. If your `.env`
+  or scripts set `API_ENDPOINT=/api/records` or call that path, change them (or delete the `.env` line to get the
+  default).
+- If `docker-compose.yml` pins `MONGO_COLLECTION: logo_overrides`, change it to `mind`; the app then uses and migrates
+  to the new name.
 
 ## Settings in `.env`
 Copy the template once, then edit it (`.env` is git-ignored and never copied into the image):
@@ -94,8 +127,11 @@ Copy the template once, then edit it (`.env` is git-ignored and never copied int
 
 | variable         | default         | meaning |
 |------------------|-----------------|---------|
-| `API_ENDPOINT`   | `/api/records`  | path of the POST endpoint. Letters, digits and `. _ ~ - /` only; may not be `/`. An invalid value stops the server at startup with a clear message. |
-| `API_TOKEN`      | *(empty)*       | secret bearer token, at least 32 characters (`openssl rand -hex 32`). The endpoint is disabled (503) until it is set. |
+| `API_ENDPOINT`   | `/api/mind`     | path of the POST endpoint for the mind table. Letters, digits and `. _ ~ - /` only; may not be `/`. An invalid value stops the server at startup with a clear message. |
+| `API_BACKGROUND_ENDPOINT` | `/api/background` | path of the POST endpoint for the background table; same rules. Two endpoints on one path is reported as a conflict and the later file is refused. |
+| `MONGO_COLLECTION` | `mind`        | name of the mind table (an existing `logo_overrides` is renamed to it on startup, only when this is left at the default) |
+| `MONGO_BACKGROUND_COLLECTION` | `background` | name of the background table |
+| `API_TOKEN`      | *(empty)*       | secret bearer token, at least 32 characters (`openssl rand -hex 32`). Both endpoints are disabled (503) until it is set. |
 | `DEFAULT_EXPIRY` | `24h`           | expiry used when a request has none: `30s`, `5m`, `2h`, `1h30m` |
 | `PUBLIC_URL`     | *(unset)*       | your site's address, e.g. `https://bitwisethought.net`; hooks use it to print complete URLs |
 | `TRUST_PROXY`    | *(unset)*       | number of reverse proxies in front of the app (e.g. `1`), so rate limiting sees real client IPs |
@@ -103,35 +139,47 @@ Copy the template once, then edit it (`.env` is git-ignored and never copied int
 
 Each hook reads its own settings too. They are listed in the hook's folder (`endpoints/hooks/<name>/.env.example`, explained in its `README.md`); copy the lines you want into this `.env`.
 
-## REST API: `POST <API_ENDPOINT>`
-Adds a record from anywhere (scripts, shortcuts, other services). The page shows the newest record that has not expired (see above).
+## REST API: `POST /api/mind` and `POST /api/background`
+Adds a record from anywhere (scripts, shortcuts, other services). The two endpoints are identical except for the table
+they write to (see "The picture has two layers" above); one token works for both.
 
-    curl -X POST http://localhost:8181/api/records \
+    # something for the brain
+    curl -X POST http://localhost:8181/api/mind \
       -H "Authorization: Bearer $API_TOKEN" \
       -H "Content-Type: application/json" \
-      -d '{"url": "https://example.com/pic.png", "expiry": "30s"}'
+      -d '{"url": "https://example.com/pic.png", "expiry": "30s", "title": "What I am looking at"}'
 
-(Use whatever path you set in `API_ENDPOINT`; any other path, including the old default, returns 404.)
+    # something for the area behind the head
+    curl -X POST http://localhost:8181/api/background \
+      -H "Authorization: Bearer $API_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"url": "https://example.com/wall.png", "expiry": "2h", "title": "Aurora over Tromso"}'
+
+(Use whatever paths you set in `API_ENDPOINT` and `API_BACKGROUND_ENDPOINT`; any other path returns 404.)
 
 | field    | required | meaning |
 |----------|----------|---------|
 | `url`    | yes | `http(s)` image URL, or a site path such as `/test/teapot.png` |
 | `expiry` | no  | a duration from now (`30s`, `5m`, `2h`, `1h30m15s`) **or** an ISO datetime with a timezone (`2026-12-01T18:30:00Z`, `...-08:00`). Omitted = `DEFAULT_EXPIRY`. |
+| `title`  | no  | the hover label for this record: text, at most 200 characters (longer is refused with 400, not cut). Control and text-direction characters become spaces. Omitted, `null` or blank means no title, so no label. |
 
-Unknown fields are rejected (so a typo like `expires` can't silently use the default).
+Unknown fields are rejected (so a typo like `expires` can't silently use the default). Each record is stored with
+`url`, `expiry`, `createdAt`, `source: "api"` and, when sent, `title`.
 
-**Responses:** `201` `{"id", "url", "expiry", "usedDefaultExpiry"}` | `400` invalid input (message says why) |
-`401` missing/wrong token | `413` body over 4 KB | `415` not `application/json` |
-`429` too many failed attempts (10 per minute per IP; `Retry-After` is sent) | `503` API disabled or database down.
+**Responses:** `201` `{"id", "url", "expiry", "usedDefaultExpiry"}` plus `"title"` when one was stored | `400` invalid input
+(message says why) | `401` missing/wrong token | `413` body over 4 KB | `415` not `application/json` |
+`429` too many failed attempts (10 per minute per IP, counted across both endpoints together; `Retry-After` is sent) |
+`503` API disabled or database down.
 
 **Security notes**
 - The token is only accepted in the `Authorization` header (never the URL), is compared in constant time, and is never logged.
-- The endpoint path is *not* a secret to rely on: the token is the protection. A non-default path just cuts scanner noise.
+- The endpoint paths are *not* secrets to rely on: the token is the protection. A non-default path just cuts scanner noise.
 - **Use HTTPS.** The container speaks plain HTTP, so anyone on the network path can read the token. Put it behind a
   TLS reverse proxy and set `TRUST_PROXY=1`. On localhost this doesn't matter.
 - To rotate the token, change `API_TOKEN` in `.env` and run `docker compose up -d`.
-- No CORS headers are sent, so pages on other sites can't call it; use it from servers, scripts or curl.
-- URLs are validated by one shared rule (`lib/record.js`) used by the API, `seed.js` and the page's read path.
+- No CORS headers are sent, so pages on other sites can't call them; use them from servers, scripts or curl.
+- URLs are validated by one shared rule (`lib/record.js`) used by both endpoints, `seed.js` and the page's read path.
+  The page never fetches or proxies an image: each visitor's browser loads it directly from the URL.
 
 ## Hooks: `endpoints/hooks/<name>/`
 A hook is a self-contained folder: its code, a `README.md` (what it does, how to set it up, its security notes), a

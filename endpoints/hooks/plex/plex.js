@@ -187,7 +187,7 @@ module.exports = {
 
         try {
           await thumbs().insertOne({ _id: id, data: thumbFile.buffer, contentType, createdAt: new Date(now) });
-          const r = await ctx.records().insertOne({ url, expiry, createdAt: new Date(now), source: "plex", title });
+          const r = await ctx.mind().insertOne({ url, expiry, createdAt: new Date(now), source: "plex", title });
           console.log(`Plex ${event}: "${title}" -> record ${r.insertedId}, shown until ${expiry.toISOString()}`);
           res.status(201).json({ id: String(r.insertedId), url, expiry: expiry.toISOString(), title });
         } catch (err) {

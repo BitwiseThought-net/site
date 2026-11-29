@@ -10,7 +10,8 @@ const pending = require("../testlib/pending");
 const { client } = require("../testlib/client");
 
 const TOKEN = "fedcba9876543210".repeat(3);
-const ENDPOINT = "/api/records";
+const ENDPOINT = "/api/mind";
+const BACKGROUND_ENDPOINT = "/api/background";
 const BODY = { url: "https://example.com/a.png", expiry: "30s" };
 const FAILURE_LIMIT = 10;
 
@@ -49,6 +50,16 @@ describe("wrong-token throttle", () => {
 
   it("does not store anything for throttled or refused requests", () => {
     assert.equal(srv.records().length, 1, "only the one correct request from 10.2.2.2");
+    assert.equal(srv.background().length, 0);
+  });
+
+  it("is one allowance across both endpoints, so splitting guesses between them gains nothing", async () => {
+    const ip = "10.3.3.3";
+    const wrongOn = (path) => c.postJson(path, BODY, { token: "wrong-token", headers: from(ip) });
+    for (let i = 0; i < 5; i++) assert.equal((await wrongOn(ENDPOINT)).status, 401);
+    for (let i = 0; i < 5; i++) assert.equal((await wrongOn(BACKGROUND_ENDPOINT)).status, 401);
+    assert.equal((await wrongOn(ENDPOINT)).status, 429, "10 failures in total were used up");
+    assert.equal((await wrongOn(BACKGROUND_ENDPOINT)).status, 429, "on either endpoint");
   });
 
   // Review finding F11: the throttle runs before the token is checked, so a blocked IP is

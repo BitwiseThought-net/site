@@ -21,7 +21,38 @@
     height: 100%;
     display: block;
   }
-  /* "What's on my mind": the record's image is shown inside the brain.
+
+  /* BACKGROUND: the black area inside the white border and outside the white head.
+     #background is clipped to the black disc's own shape (the alpha of black-circle.png), so the record's
+     image can never spill past the border. The plain black disc stays underneath as the default. */
+  #background {
+    position: absolute;
+    inset: 0;
+    -webkit-mask: url(img/black-circle.png) center / 100% 100% no-repeat;
+            mask: url(img/black-circle.png) center / 100% 100% no-repeat;
+  }
+  /* The frame is the disc's bounding square (66.63% of the stage, centred) plus a small margin, so the
+     image's outer edge can never land inside the visible background. Not rotated. */
+  #background .frame {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 67.5%;
+    height: 67.5%;
+    transform: translate(-50%, -50%);
+  }
+
+  /* Keeps the brain on black wherever a mind image is transparent, so the background never shows
+     through the brain: it is a black fill clipped to the brain's shape (the alpha of bits.png). */
+  #brain-base {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    -webkit-mask: url(img/bits.png) center / 100% 100% no-repeat;
+            mask: url(img/bits.png) center / 100% 100% no-repeat;
+  }
+
+  /* MIND ("what's on my mind"): the record's image is shown inside the brain.
      #thought is clipped to the brain's own shape (the alpha of the original Bits1.9 layer),
      and the Head White layer above it hides anything that spills past the cutout. */
   #thought {
@@ -41,17 +72,20 @@
     height: 26.07%;
     transform: translate(-50%, -50%) rotate(16deg);
   }
+
   /* cover = the image always fills the whole frame (any aspect ratio), cropping what doesn't fit
-     from the middle outwards. The frame contains the entire brain, so the image's outer edge is
-     never visible in the brain; anything cropped or spilling over is hidden by Head White. */
-  #thought img {
+     from the middle outwards. Each frame contains the whole area it fills, so the image's outer edge
+     is never visible there; anything cropped or spilling over is hidden by the layers above. */
+  #thought img,
+  #background img {
     width: 100%;
     height: 100%;
     display: block;
     object-fit: cover;
     object-position: center;
   }
-  /* Hover label for the brain: the record's title, only while a record with a title is showing. */
+
+  /* Hover label: the title of the record under the mouse, only while that record has a title. */
   #tip {
     position: fixed;
     z-index: 10;
@@ -69,25 +103,42 @@
 </style>
 </head>
 <body>
-  <!-- Bottom to top, matching the XCF stack. #bits is the original "Bits1.9" layer; when a current
-       record exists, #thought takes its place, still beneath the white head. -->
+  <!-- Bottom to top, matching the XCF stack:
+       #disc        the plain black disc: the default background
+       #background  a "background" record, when there is one live, clipped to the disc (no rotation)
+       #brain-base  black, in the brain's shape, so the background never shows through the brain
+       #bits        the original "Bits1.9" layer: the default brain
+       #thought     a "mind" record, when there is one live, in place of #bits (tilted)
+       #head        the white head, which hides whatever spills past the brain or the disc
+       #border      the white ring -->
   <div id="logo" role="img" aria-label="Bitwise Thought logo">
-    <img src="img/black-circle.png" alt="">
+    <img id="disc" src="img/black-circle.png" alt="">
+    <div id="background" hidden><div class="frame"><img id="background-img" alt=""></div></div>
+    <div id="brain-base"></div>
     <img id="bits" src="img/bits.png" alt="">
     <div id="thought" hidden><div class="frame"><img id="thought-img" alt=""></div></div>
     <img id="head" src="img/head.png" alt="">
-    <img src="img/border.png" alt="">
+    <img id="border" src="img/border.png" alt="">
   </div>
   <div id="tip" role="tooltip" hidden></div>
 
 <script>
 (() => {
-  const bits = document.getElementById("bits");
-  const thought = document.getElementById("thought");
-  const thoughtImg = document.getElementById("thought-img");
-  const logo = document.getElementById("logo");
-  const headImg = document.getElementById("head");
-  const tip = document.getElementById("tip");
+  const $ = (id) => document.getElementById(id);
+  const logo = $("logo"), tip = $("tip");
+  const discImg = $("disc"), bits = $("bits"), headImg = $("head"), borderImg = $("border");
+
+  // The picture has two independent layers. Each is "the newest record in its table that has not expired",
+  // each has its own expiry, and each can fall back to its own default (the bits lines in the brain, the
+  // plain black disc behind the head) without affecting the other.
+  //   show: the element that appears when a record is live   img: the <img> inside it
+  //   base: the default element it replaces, if any          state: {url, expiryMs} of what is on screen
+  //   title: the hover label for what is on screen ("" = none)
+  const layers = {
+    mind: { show: $("thought"), img: $("thought-img"), base: bits, state: null, title: "" },
+    background: { show: $("background"), img: $("background-img"), base: null, state: null, title: "" },
+  };
+  const all = Object.values(layers);
 
   // setTimeout can't wait longer than ~24.8 days (it would fire at once), so long expiries are
   // re-checked at least this often. Each re-check is one tiny request.
@@ -95,56 +146,65 @@
 
   let run = 0;            // bumped on every check, so a slow, stale response can never overwrite a newer one
   let timer = null;
-  let shown = null;       // { url, expiryMs } of the record currently on screen, or null for the default logo
   let skewMs = 0;         // server clock minus this visitor's clock
 
   const serverNow = () => Date.now() + skewMs;
 
-  // ---- Hover label: the record's title, over the visible brain only ----------------------------------
-  // The default bits-lines logo never has a label, and neither does a record without a title.
-  const MASK = 400;       // the brain is mapped at 400 x 400 samples, plenty for hit-testing
-  let brainMask = null;   // 1 where the brain is visible, i.e. inside bits.png and NOT covered by head.png
-  let title = "";         // title of the record on screen; "" for the default logo or a record without one
+  // ---- Hover label: the title of what is under the mouse ---------------------------------------------
+  // Only the brain and the background have labels, and only when their record has a title. The default
+  // look (bits lines, plain black disc) never has one. The head outline is drawn over both, so which one is
+  // under the mouse is decided from the images' own pixels (same-origin, so the canvas can read them)
+  // rather than from element boxes.
+  const MASK = 400;       // mapped at 400 x 400 samples, plenty for hit-testing
+  let areaMask = null;    // per sample: 0 nothing, 1 the visible brain, 2 the visible background
   let pointer = null;     // last mouse position in window pixels, or null when the mouse is elsewhere
 
-  // The head outline is drawn over the brain, so "over the brain" is decided from the images' own pixels
-  // (same-origin, so the canvas can read them) rather than from element boxes.
-  function buildBrainMask() {
-    if (brainMask) return true;
-    if (!(bits.naturalWidth && headImg.naturalWidth)) return false; // not loaded yet
+  function buildAreaMask() {
+    if (areaMask) return true;
+    if (![discImg, bits, headImg, borderImg].every((img) => img.naturalWidth)) return false; // not loaded yet
     try {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = MASK;
       const g = canvas.getContext("2d", { willReadFrequently: true });
-      g.drawImage(bits, 0, 0, MASK, MASK);
-      const brain = g.getImageData(0, 0, MASK, MASK).data;
-      g.clearRect(0, 0, MASK, MASK);
-      g.drawImage(headImg, 0, 0, MASK, MASK);
-      const head = g.getImageData(0, 0, MASK, MASK).data;
+      const alphaOf = (img) => {
+        g.clearRect(0, 0, MASK, MASK);
+        g.drawImage(img, 0, 0, MASK, MASK);
+        const px = g.getImageData(0, 0, MASK, MASK).data;
+        const a = new Uint8Array(MASK * MASK);
+        for (let i = 0; i < a.length; i++) a[i] = px[i * 4 + 3];
+        return a;
+      };
+      const disc = alphaOf(discImg), brain = alphaOf(bits), head = alphaOf(headImg), ring = alphaOf(borderImg);
       const mask = new Uint8Array(MASK * MASK);
-      for (let i = 0; i < mask.length; i++) mask[i] = brain[i * 4 + 3] > 127 && head[i * 4 + 3] < 128 ? 1 : 0;
-      brainMask = mask;
+      for (let i = 0; i < mask.length; i++) {
+        if (head[i] > 127) continue;                                       // the white head covers it
+        if (brain[i] > 127) mask[i] = 1;                                   // the visible brain
+        else if (disc[i] > 127 && ring[i] < 128) mask[i] = 2;              // inside the ring, outside head and brain
+      }
+      areaMask = mask;
       return true;
     } catch (e) {
       return false; // no canvas: simply no hover label, nothing else is affected
     }
   }
 
-  function overBrain(x, y) {
-    if (!buildBrainMask()) return false;
+  function areaAt(x, y) {
+    if (!buildAreaMask()) return 0;
     const r = logo.getBoundingClientRect();
     const u = (x - r.left) / r.width;
     const v = (y - r.top) / r.height;
-    if (u < 0 || u >= 1 || v < 0 || v >= 1) return false;
-    return brainMask[Math.floor(v * MASK) * MASK + Math.floor(u * MASK)] === 1;
+    if (u < 0 || u >= 1 || v < 0 || v >= 1) return 0;
+    return areaMask[Math.floor(v * MASK) * MASK + Math.floor(u * MASK)];
   }
 
   function renderTip() {
-    if (!title || !pointer || !overBrain(pointer.x, pointer.y)) {
+    const area = pointer ? areaAt(pointer.x, pointer.y) : 0;
+    const text = area === 1 ? layers.mind.title : area === 2 ? layers.background.title : "";
+    if (!text) {
       tip.hidden = true;
       return;
     }
-    tip.textContent = title; // text only, never HTML
+    tip.textContent = text; // text only, never HTML
     tip.hidden = false;
     const gap = 14, edge = 8, w = tip.offsetWidth, h = tip.offsetHeight;
     let x = pointer.x + gap, y = pointer.y + gap;
@@ -154,9 +214,13 @@
     tip.style.top = Math.max(edge, y) + "px";
   }
 
-  function setTitle(value) {
-    title = typeof value === "string" ? value.slice(0, 200) : "";
-    logo.setAttribute("aria-label", title ? "Bitwise Thought logo: " + title : "Bitwise Thought logo");
+  // Screen readers get the titles through the logo's label; the label and the tooltip follow the layers.
+  function renderTitles() {
+    const m = layers.mind.title, b = layers.background.title;
+    let label = "Bitwise Thought logo";
+    if (m) label += ": " + m;
+    if (b) label += ", background: " + b;
+    logo.setAttribute("aria-label", label);
     renderTip();
   }
 
@@ -170,17 +234,43 @@
     renderTip();
   });
 
-  function showDefault() {
-    thought.hidden = true;
-    bits.hidden = false;
-    shown = null;
-    setTitle(""); // the normal logo has no hover label
+  // ---- The layers --------------------------------------------------------------------------------------
+
+  // Back to the layer's default look, with no label.
+  function clearLayer(layer) {
+    layer.show.hidden = true;
+    if (layer.base) layer.base.hidden = false;
+    layer.state = null;
+    layer.title = "";
   }
 
-  // Check again just after `expiryMs` (server time). A little jitter means many open tabs don't all
-  // hit the server in the same instant. If the server *still* says active after its own expiry time
-  // (a clock mismatch, or a cache in front of it), back off 1s, 2s, 4s ... up to a minute instead of
-  // hammering it.
+  // Show `rec` ({url, expiry, title?}) in the layer, or the default look when there is none.
+  async function applyLayer(layer, rec, mine) {
+    if (!rec || typeof rec.url !== "string") return clearLayer(layer);
+    const expiryMs = Date.parse(rec.expiry);
+    if (!layer.state || layer.state.url !== rec.url) {
+      try {
+        // Load straight into the real <img> (one download), and only swap once it has loaded and
+        // decoded, so a broken or slow link never leaves a blank layer.
+        layer.img.decoding = "async";
+        layer.img.src = rec.url;
+        await layer.img.decode();
+      } catch (e) {
+        if (mine === run) clearLayer(layer);
+        return;
+      }
+      if (mine !== run) return;
+      layer.show.hidden = false;
+      if (layer.base) layer.base.hidden = true;
+    }
+    layer.state = { url: rec.url, expiryMs };
+    layer.title = typeof rec.title === "string" ? rec.title.slice(0, 200) : "";
+  }
+
+  // Check again just after the earliest expiry on screen (server time). A little jitter means many open
+  // tabs don't all hit the server in the same instant. If the server *still* says active after its own
+  // expiry time (a clock mismatch, or a cache in front of it), back off 1s, 2s, 4s ... up to a minute
+  // instead of hammering it.
   let lateChecks = 0;
   function scheduleRefresh(expiryMs) {
     clearTimeout(timer);
@@ -195,6 +285,17 @@
     timer = setTimeout(refresh, Math.min(Math.max(wait, 1000), MAX_WAIT_MS));
   }
 
+  // The earliest expiry among the records on screen, or undefined when both layers are on their defaults
+  // (then nothing is scheduled: there is nothing to expire).
+  const earliestExpiry = () => {
+    const times = all.filter((layer) => layer.state).map((layer) => layer.state.expiryMs);
+    return times.length ? Math.min(...times) : undefined;
+  };
+  const scheduleNext = () => {
+    const next = earliestExpiry();
+    if (next !== undefined) scheduleRefresh(next);
+  };
+
   async function refresh() {
     const mine = ++run;
     clearTimeout(timer);
@@ -208,42 +309,31 @@
       if (!isNaN(serverDate)) skewMs = serverDate - Date.now();
     } catch (e) {
       if (mine !== run) return;
-      // Couldn't reach the server. Keep a still-valid image and try again at its expiry;
-      // otherwise fall back to the normal logo.
-      if (shown && serverNow() < shown.expiryMs) scheduleRefresh(shown.expiryMs);
-      else showDefault();
+      // Couldn't reach the server. Keep whatever is still valid until its own expiry; the rest goes
+      // back to its default look.
+      for (const layer of all) if (!(layer.state && serverNow() < layer.state.expiryMs)) clearLayer(layer);
+      renderTitles();
+      scheduleNext();
       return;
     }
     if (mine !== run) return;
 
-    // Expired, or no record: the normal logo.
-    if (!data.active) return showDefault();
-
-    const expiryMs = Date.parse(data.expiry);
-    if (!shown || shown.url !== data.url) {
-      try {
-        // Load straight into the real <img> (one download); swap only once it has decoded, so a
-        // broken or slow link never leaves a blank brain.
-        thoughtImg.decoding = "async";
-        thoughtImg.src = data.url;
-        await thoughtImg.decode();
-      } catch (e) {
-        if (mine === run) showDefault();
-        return;
-      }
-      if (mine !== run) return;
-      thought.hidden = false;
-      bits.hidden = true;
-    }
-    shown = { url: data.url, expiryMs };
-    setTitle(data.title); // "" when the record has no title, so no hover label
-    scheduleRefresh(expiryMs);
+    // Each layer takes its own record from the answer: the brain from the top level (when active), the
+    // background from data.background. Either may be missing, which means that layer's default look.
+    await Promise.all([
+      applyLayer(layers.mind, data.active ? data : null, mine),
+      applyLayer(layers.background, data.background, mine),
+    ]);
+    if (mine !== run) return;
+    renderTitles();
+    scheduleNext();
   }
 
   // Background tabs can pause timers, and a page restored from the back/forward cache is stale:
-  // when the page is visible again, re-check if the image has expired in the meantime.
+  // when the page is visible again, re-check if something on screen has expired in the meantime.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && shown && serverNow() >= shown.expiryMs) refresh();
+    const next = earliestExpiry();
+    if (document.visibilityState === "visible" && next !== undefined && serverNow() >= next) refresh();
   });
   window.addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
 

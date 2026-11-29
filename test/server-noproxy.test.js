@@ -17,7 +17,7 @@ after(() => srv.stop());
 
 describe("without TRUST_PROXY", () => {
   it("ignores X-Forwarded-For, so spoofed addresses cannot reset the failure count", async () => {
-    const attempt = (spoofed) => c.postJson("/api/records", { url: "https://example.com/a.png" }, {
+    const attempt = (spoofed) => c.postJson("/api/mind", { url: "https://example.com/a.png" }, {
       token: "wrong-token", headers: { "X-Forwarded-For": spoofed },
     });
     for (let i = 0; i < 10; i++) assert.equal((await attempt(`198.51.100.${i}`)).status, 401);

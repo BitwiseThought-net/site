@@ -1,4 +1,4 @@
-// Inserts a record. Usage: node seed.js <image-url> [expiry]
+// Inserts a record into the "mind" table. Usage: node seed.js <image-url> [expiry]
 //   expiry = a duration from now:   30s | 5m | 2h | 1h30m | 1h30m15s   (a bare number means hours)
 //          | a datetime:            2026-12-01T18:30:00Z | 2026-12-01T18:30:00-08:00
 // Default expiry is 24h. A datetime with no timezone is read as the container's time (UTC).
@@ -7,7 +7,7 @@ const { parseExpiry, normalizeUrl } = require("./lib/record");
 
 const MONGO_URI = process.env.MONGO_URI || "mongodb://localhost:27017";
 const DB_NAME = process.env.MONGO_DB || "bitwisethought";
-const COLLECTION = process.env.MONGO_COLLECTION || "logo_overrides";
+const COLLECTION = process.env.MONGO_COLLECTION || "mind";
 
 function fail(msg) {
   console.error("Error: " + msg);

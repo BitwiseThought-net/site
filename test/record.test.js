@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parseDuration, parseExpiry, normalizeUrl } = require("../lib/record");
+const { parseDuration, parseExpiry, normalizeUrl, cleanTitle, normalizeTitle, MAX_TITLE } = require("../lib/record");
 
 const HOUR = 3600 * 1000;
 
@@ -159,5 +159,58 @@ test("normalizeUrl", async (t) => {
   await t.test("keeps a percent-encoded path as is (it is not decoded into something else)", () => {
     assert.equal(normalizeUrl("/%09/evil.com"), "/%09/evil.com");
     assert.equal(new URL(normalizeUrl("/%09/evil.com"), "https://site.example").host, "site.example");
+  });
+});
+
+test("cleanTitle: what is shown when hovering (reading, never throws)", async (t) => {
+  await t.test("passes ordinary text through, including non-ASCII", () => {
+    assert.equal(cleanTitle("The Real Ghostbusters - Ghosts Я Us"), "The Real Ghostbusters - Ghosts Я Us");
+  });
+
+  await t.test("turns control characters and text-direction overrides into spaces, and collapses whitespace", () => {
+    assert.equal(cleanTitle("  a\u0000b\u0007c\n\n d\t e "), "a b c d e");
+    assert.equal(cleanTitle("abc\u202edef\u2066ghi\u200fjkl"), "abc def ghi jkl");
+  });
+
+  await t.test("cuts a long title to 200 characters", () => {
+    assert.equal(cleanTitle("x".repeat(500)), "x".repeat(MAX_TITLE));
+    assert.equal(MAX_TITLE, 200);
+  });
+
+  await t.test("gives an empty string for anything that is not text, or is blank", () => {
+    for (const bad of [undefined, null, 12345, {}, [], true, "", "   \n\t "]) assert.equal(cleanTitle(bad), "");
+  });
+
+  await t.test("leaves markup alone: it is data, and the page shows it as plain text", () => {
+    assert.equal(cleanTitle("<b>bold</b> & <img src=x>"), "<b>bold</b> & <img src=x>");
+  });
+});
+
+test("normalizeTitle: a title someone sends (writing)", async (t) => {
+  await t.test("absent or null means no title", () => {
+    assert.equal(normalizeTitle(undefined), "");
+    assert.equal(normalizeTitle(null), "");
+  });
+
+  await t.test("a blank title means no title", () => {
+    assert.equal(normalizeTitle(""), "");
+    assert.equal(normalizeTitle("  \n\t "), "");
+  });
+
+  await t.test("is tidied the same way as when read", () => {
+    assert.equal(normalizeTitle("  spaced   out\n title \u202e"), "spaced out title");
+  });
+
+  await t.test("accepts exactly 200 characters, and refuses 201 instead of cutting it", () => {
+    assert.equal(normalizeTitle("y".repeat(200)), "y".repeat(200));
+    assert.throws(() => normalizeTitle("y".repeat(201)), /title is too long \(max 200 characters\)/);
+  });
+
+  await t.test("measures the length after tidying, so padding does not count against it", () => {
+    assert.equal(normalizeTitle("   " + "z".repeat(200) + "   \n"), "z".repeat(200));
+  });
+
+  await t.test("refuses anything that is not text", () => {
+    for (const bad of [12345, true, {}, [], ["a"]]) assert.throws(() => normalizeTitle(bad), /title must be a string/);
   });
 });

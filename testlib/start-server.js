@@ -13,13 +13,16 @@ const memoryMongo = require("./memory-mongo");
 
 const SERVER_JS = path.join(__dirname, "..", "server.js");
 const DB_NAME = "bitwisethought";
-const RECORDS = "logo_overrides";
+// The two tables the page reads. (The mind table used to be called "logo_overrides".)
+const RECORDS = "mind"; // what the tests call "records": the records for the brain
+const BACKGROUND = "background";
 
 // Every variable server.js and the core endpoints read, so a developer's own shell settings can't leak
 // into the tests. A hook's tests pass the names of its own settings as `cleanEnv`.
 const CONFIG_KEYS = [
-  "PORT", "MONGO_URI", "MONGO_DB", "MONGO_COLLECTION", "API_ENDPOINT", "API_TOKEN", "DEFAULT_EXPIRY",
-  "PUBLIC_URL", "TRUST_PROXY", "STUB_MONGO_FAIL_INDEX", "STUB_MONGO_FAIL_CONNECT",
+  "PORT", "MONGO_URI", "MONGO_DB", "MONGO_COLLECTION", "MONGO_BACKGROUND_COLLECTION", "API_ENDPOINT",
+  "API_BACKGROUND_ENDPOINT", "API_TOKEN", "DEFAULT_EXPIRY", "PUBLIC_URL", "TRUST_PROXY",
+  "STUB_MONGO_FAIL_INDEX", "STUB_MONGO_FAIL_CONNECT", "STUB_MONGO_FAIL_RENAME", "STUB_MONGO_FAIL_LIST", "STUB_MONGO_FAIL_FIND",
 ];
 
 function freePort() {
@@ -35,14 +38,32 @@ function freePort() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Node caches what require() loads, so a second startServer() in the same process would find server.js
+// already loaded and start nothing. Forgetting the server's own code (server.js, lib/ and endpoints/, but not
+// tests, test helpers or node_modules) makes every start a fresh one, with fresh module state such as the
+// failed-token throttle. A process that starts only one server, as most test files do, behaves as before.
+function forgetServerModules() {
+  const root = path.join(__dirname, "..") + path.sep;
+  for (const file of Object.keys(require.cache)) {
+    if (!file.startsWith(root)) continue;
+    const rel = file.slice(root.length).split(path.sep).join("/");
+    const isServerCode = rel === "server.js" || rel.startsWith("lib/") || rel.startsWith("endpoints/");
+    const isTestCode = rel.includes("/test/") || /\.test\.js$/.test(rel) || path.basename(rel).startsWith("_");
+    if (isServerCode && !isTestCode) delete require.cache[file];
+  }
+}
+
 /**
  * @param {Record<string, string | undefined>} env settings for this run (undefined = leave unset)
- * @param {{cleanEnv?: string[]}} [options] extra environment variable names to clear before starting
- * @returns {Promise<{base: string, logs: string[], mongo: object, records: () => object[],
+ * @param {{cleanEnv?: string[], seed?: (mongo: object) => void}} [options] cleanEnv: extra environment variable
+ *   names to clear before starting; seed: runs after the database is emptied and BEFORE the server starts,
+ *   to put old data in place (for example a table that is about to be renamed)
+ * @returns {Promise<{base: string, logs: string[], mongo: object, records: () => object[], background: () => object[],
  *   rows: (collection: string) => object[], addRecord: (doc: object) => Promise<object>,
+ *   addBackground: (doc: object) => Promise<object>,
  *   clearData: (...collections: string[]) => void, stop: () => Promise<void>}>}
  */
-async function startServer(env = {}, { cleanEnv = [] } = {}) {
+async function startServer(env = {}, { cleanEnv = [], seed } = {}) {
   for (const key of [...CONFIG_KEYS, ...cleanEnv]) delete process.env[key];
   const port = await freePort();
   const settings = { PORT: String(port), MONGO_URI: "mongodb://stub:27017", ...env };
@@ -52,6 +73,7 @@ async function startServer(env = {}, { cleanEnv = [] } = {}) {
 
   memoryMongo.install();
   memoryMongo.reset();
+  if (seed) seed(memoryMongo);
 
   // Keep the server's console output out of the test report, but keep it for assertions.
   const logs = [];
@@ -71,6 +93,7 @@ async function startServer(env = {}, { cleanEnv = [] } = {}) {
 
   const base = `http://127.0.0.1:${port}`;
   try {
+    forgetServerModules();
     require(SERVER_JS);
     const deadline = Date.now() + 5000;
     for (;;) {
@@ -90,14 +113,20 @@ async function startServer(env = {}, { cleanEnv = [] } = {}) {
     base,
     logs,
     mongo: memoryMongo,
+    /** The live array behind the mind table (the records for the brain). */
     records: () => rows(RECORDS),
+    /** The live array behind the background table. */
+    background: () => rows(BACKGROUND),
     /** The live array behind any collection, e.g. a hook's own collection. */
     rows,
     /** Insert a record directly (bypassing the API), e.g. one that is already expired. */
     addRecord: (doc) => new memoryMongo.MongoClient("mongodb://stub").db(DB_NAME).collection(RECORDS).insertOne(doc),
-    /** Forget the records (and any other named collections) between tests; keeps everything else, such as a hook's generated secret. */
+    /** Insert a background record directly (bypassing the API). */
+    addBackground: (doc) => new memoryMongo.MongoClient("mongodb://stub").db(DB_NAME).collection(BACKGROUND).insertOne(doc),
+    /** Forget both tables (and any other named collections) between tests; keeps everything else, such as a hook's generated secret. */
     clearData(...collections) {
       rows(RECORDS).length = 0;
+      rows(BACKGROUND).length = 0;
       for (const name of collections) rows(name).length = 0;
       memoryMongo.setDown(false);
     },
@@ -111,4 +140,4 @@ async function startServer(env = {}, { cleanEnv = [] } = {}) {
   };
 }
 
-module.exports = { startServer, DB_NAME, RECORDS };
+module.exports = { startServer, DB_NAME, RECORDS, BACKGROUND };

@@ -2,7 +2,8 @@
 // A tiny in-memory stand-in for the `mongodb` package, so the tests need no database and no network.
 // It implements only what this project uses: MongoClient#connect/db/close, and on collections
 // find(filter) with $or, $gt and $type, sort({_id: -1}), limit, next, toArray and for-await iteration,
-// plus insertOne, findOne, updateOne (upsert, $set, $setOnInsert), deleteOne and createIndex.
+// plus insertOne, findOne, updateOne (upsert, $set, $setOnInsert), deleteOne and createIndex, and on the
+// database listCollections and renameCollection.
 // An operator it does not know throws, so a test never passes by accident on a query it ignored. Documents are kept in plain arrays that tests can read and write directly.
 //
 // install() makes require("mongodb") return this module, so the real server.js, seed.js and
@@ -15,6 +16,7 @@ const state = {
   counter: 0,       // source of increasing _id values, like ObjectIds
   down: false,      // every collection call throws while true
   indexes: [],      // every createIndex call: { db, collection, keys, options }
+  created: new Set(), // "db/collection" of every table that was written to or indexed, as MongoDB creates tables
   queries: 0,       // number of find/findOne calls, for "does this hit the database" assertions
 };
 
@@ -59,6 +61,8 @@ function collection(dbName, collName) {
   return {
     find(filter) {
       guard();
+      // STUB_MONGO_FAIL_FIND=mind,background makes find() fail for just those tables (the rest keep working).
+      if ((process.env.STUB_MONGO_FAIL_FIND || "").split(",").includes(collName)) throw new Error(`stub: find failed on ${collName}`);
       state.queries += 1;
       let sorted = false;
       let max = Infinity;
@@ -81,6 +85,7 @@ function collection(dbName, collName) {
       guard();
       const _id = doc._id !== undefined ? doc._id : String(++state.counter).padStart(12, "0");
       rows(dbName, collName).push({ ...doc, _id });
+      state.created.add(`${dbName}/${collName}`);
       return { insertedId: _id };
     },
     async findOne(filter) {
@@ -96,6 +101,7 @@ function collection(dbName, collName) {
         if (!options.upsert) return { matchedCount: 0 };
         doc = { _id: filter._id, ...(update.$setOnInsert || {}) };
         list.push(doc);
+        state.created.add(`${dbName}/${collName}`);
       }
       Object.assign(doc, update.$set || {});
       return { matchedCount: 1 };
@@ -112,6 +118,7 @@ function collection(dbName, collName) {
       // Lets a test process simulate a database user that may not create indexes.
       if (process.env.STUB_MONGO_FAIL_INDEX) throw new Error("stub: not authorized to create an index");
       state.indexes.push({ db: dbName, collection: collName, keys, options });
+      state.created.add(`${dbName}/${collName}`);
       return "stub_index";
     },
   };
@@ -128,7 +135,34 @@ class MongoClient {
     return this;
   }
   db(name) {
-    return { collection: (collName) => collection(name, collName) };
+    const guard = () => { if (state.down) throw new Error(DOWN_MESSAGE); };
+    // A table exists once something was written to it or it was indexed, or a test put rows in it directly.
+    const exists = (collName) => state.created.has(`${name}/${collName}`) || rows(name, collName).length > 0;
+    return {
+      collection: (collName) => collection(name, collName),
+      // Only the filters this project uses: none, or by name. Anything else throws, like the matcher above.
+      listCollections(filter = {}) {
+        guard();
+        if (process.env.STUB_MONGO_FAIL_LIST) throw new Error("stub: not authorized to list collections");
+        for (const key of Object.keys(filter)) if (key !== "name") throw new Error(`stub: unsupported listCollections filter ${key}`);
+        const names = [...(state.dbs.get(name) || new Map()).keys()].filter((n) => exists(n) && (filter.name === undefined || n === filter.name));
+        return { toArray: async () => names.map((n) => ({ name: n })) };
+      },
+      // Like MongoDB: the source must exist and the target must not; records and indexes move with the table.
+      async renameCollection(from, to) {
+        guard();
+        if (process.env.STUB_MONGO_FAIL_RENAME) throw new Error("stub: not authorized to rename a collection");
+        if (!exists(from)) throw new Error("source namespace does not exist");
+        if (exists(to)) throw new Error("target namespace exists");
+        const tables = state.dbs.get(name);
+        tables.set(to, tables.get(from));
+        tables.delete(from);
+        state.created.delete(`${name}/${from}`);
+        state.created.add(`${name}/${to}`);
+        for (const index of state.indexes) if (index.db === name && index.collection === from) index.collection = to;
+        return { ok: 1 };
+      },
+    };
   }
   async close() {}
 }
@@ -139,7 +173,7 @@ const memoryMongo = {
   /** The live array behind a collection: push to it to seed data, read it to assert on storage. */
   rows,
   /** Forget everything and make the database "up" again. */
-  reset() { state.dbs.clear(); state.counter = 0; state.down = false; state.indexes.length = 0; state.queries = 0; },
+  reset() { state.dbs.clear(); state.counter = 0; state.down = false; state.indexes.length = 0; state.queries = 0; state.created.clear(); },
   /** Every createIndex call so far. */
   indexes: state.indexes,
   /** How many find/findOne calls have been made since reset(). */

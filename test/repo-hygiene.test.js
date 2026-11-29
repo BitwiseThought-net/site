@@ -134,7 +134,7 @@ describe("Dockerfile", () => {
         if (e.isDirectory()) find(r); else if (!patterns.some((re) => re.test(r))) shipped.push(r);
       }
     })("endpoints");
-    assert.ok(shipped.includes("endpoints/logo.js") && shipped.includes("endpoints/records.js"), shipped.join(", "));
+    for (const file of ["logo.js", "mind.js", "background.js"]) assert.ok(shipped.includes(`endpoints/${file}`), `endpoints/${file} must ship: ${shipped.join(", ")}`);
     for (const f of shipped) {
       assert.match(f, /\.js$/, `${f} is not code`);
       assert.doesNotMatch(f, /\.test\.js$|\/_testkit\.js$/, `${f} is test code`);

@@ -15,16 +15,18 @@ before(async () => {
 });
 after(() => srv.stop());
 
-describe("when the records index cannot be created", () => {
+describe("when an expiry index cannot be created", () => {
   it("warns and keeps going", () => {
     const warnings = srv.logs.filter((l) => l.startsWith("warn:"));
-    assert.ok(warnings.some((l) => /Could not create the records expiry index/.test(l)), warnings.join("\n"));
+    assert.ok(warnings.some((l) => /Could not create the mind expiry index/.test(l)), warnings.join("\n"));
+    assert.ok(warnings.some((l) => /Could not create the background expiry index/.test(l)), warnings.join("\n"));
   });
 
   it("still loads the endpoints and answers /api/logo", async () => {
     const text = srv.logs.join("\n");
     assert.match(text, /loaded {3}logo\.js/);
-    assert.match(text, /loaded {3}records\.js/);
+    assert.match(text, /loaded {3}mind\.js/);
+    assert.match(text, /loaded {3}background\.js/);
     assert.deepEqual(await (await c.get("/api/logo")).json(), { active: false });
   });
 });

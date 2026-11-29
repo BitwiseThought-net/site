@@ -27,7 +27,7 @@ services:
       mongo:
         condition: service_healthy
     # Settings and secrets (API_TOKEN, API_ENDPOINT, DEFAULT_EXPIRY): copy .env.example to .env.
-    # The file is optional so the stack still starts without it (the records API stays disabled).
+    # The file is optional so the stack still starts without it (the record APIs stay disabled).
     env_file:
       - path: .env
         required: false
@@ -35,7 +35,9 @@ services:
       PORT: 8181
       MONGO_URI: mongodb://mongo:27017
       MONGO_DB: bitwisethought
-      MONGO_COLLECTION: logo_overrides
+      # The mind table was called logo_overrides: an existing one is renamed to mind on startup (records kept).
+      MONGO_COLLECTION: mind
+      MONGO_BACKGROUND_COLLECTION: background
     ports:
       - "${APP_PORT:-8181}:8181"
 

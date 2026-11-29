@@ -40,22 +40,25 @@ describe("startup", () => {
     const text = srv.logs.join("\n");
     assert.match(text, /Endpoints \(endpoints\/\):/);
     const found = discover(path.join(__dirname, "..", "endpoints")).filter((e) => e.kind === "endpoint");
-    assert.ok(found.length >= 2, "at least logo.js and records.js");
+    assert.ok(found.length >= 3, "at least logo.js, mind.js and background.js");
     for (const { rel } of found) {
       assert.match(text, new RegExp(`(loaded {3}|disabled )${rel.replace(/[.\\/]/g, "\\$&")}`), `${rel} is in the startup summary`);
     }
     assert.match(text, /loaded {3}logo\.js \(1 route\)/);
-    assert.match(text, /loaded {3}records\.js \(1 route\)/);
+    assert.match(text, /loaded {3}mind\.js \(1 route\)/);
+    assert.match(text, /loaded {3}background\.js \(1 route\)/);
     assert.ok(!/ failed /.test(text), "nothing failed to load");
   });
 
-  it("creates the index the logo endpoint relies on: records by expiry", () => {
+  it("creates the indexes the logo endpoint relies on: records by expiry, in both tables", () => {
     const find = (collection) => srv.mongo.indexes.filter((i) => i.collection === collection);
-    assert.deepEqual(find("logo_overrides").map((i) => i.keys), [{ expiry: 1 }]);
+    assert.deepEqual(find("mind").map((i) => i.keys), [{ expiry: 1 }]);
+    assert.deepEqual(find("background").map((i) => i.keys), [{ expiry: 1 }]);
   });
 
-  it("reports the records API as enabled on the configured path", () => {
-    assert.ok(srv.logs.some((l) => l.includes(`POST ${ENDPOINT} (enabled)`)));
+  it("reports each API as enabled, on its configured or default path", () => {
+    assert.ok(srv.logs.some((l) => l.includes(`Mind API: POST ${ENDPOINT} (enabled)`)));
+    assert.ok(srv.logs.some((l) => l.includes("Background API: POST /api/background (enabled)")));
   });
 
   it("never writes the API token to the log", async () => {
@@ -164,10 +167,11 @@ describe(`POST ${ENDPOINT}: adding a record`, () => {
     assert.equal((await res.json()).expiry, "2099-01-01T08:00:00.000Z");
   });
 
-  it("stores exactly url, expiry and createdAt", async () => {
+  it("stores exactly url, expiry, createdAt and source (and a title only when one was sent)", async () => {
     const { id } = await (await addRecordViaApi({ url: "https://example.com/a.png", expiry: "1h" })).json();
     const doc = srv.records().find((d) => String(d._id) === id);
-    assert.deepEqual(Object.keys(doc).sort(), ["_id", "createdAt", "expiry", "url"]);
+    assert.deepEqual(Object.keys(doc).sort(), ["_id", "createdAt", "expiry", "source", "url"]);
+    assert.equal(doc.source, "api");
     assert.ok(doc.expiry instanceof Date && doc.createdAt instanceof Date);
   });
 
@@ -261,7 +265,7 @@ describe(`POST ${ENDPOINT}: adding a record`, () => {
 
   it("only answers POST on that path, and no other path takes records", async () => {
     assert.equal((await c.get(ENDPOINT)).status, 404);
-    for (const path of ["/api/records", "/api/logo", "/", "/records"]) {
+    for (const path of ["/api/mind", "/api/records", "/api/logo", "/", "/records"]) {
       const res = await c.postJson(path, { url: "https://example.com/a.png" }, { token: TOKEN });
       assert.ok([404, 405].includes(res.status), `${path} -> ${res.status}`);
     }
@@ -283,7 +287,7 @@ describe(`POST ${ENDPOINT}: authentication`, () => {
     ];
     for (const res of await Promise.all(attempts)) {
       assert.equal(res.status, 401);
-      assert.equal(res.headers.get("www-authenticate"), 'Bearer realm="records"');
+      assert.equal(res.headers.get("www-authenticate"), 'Bearer realm="mind"');
       assert.equal(res.headers.get("cache-control"), "no-store");
       assert.match((await res.json()).error, /Missing or invalid token/);
     }
