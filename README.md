@@ -1,8 +1,9 @@
-# [BitwiseThought.net](https://bitwisethought.net/)
-
 [![Tests](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml/badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
 [![Coverage](badges/coverage-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
 [![Tests Passing](badges/tests-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
+
+# [BitwiseThought.net](https://bitwisethought.net/)
+<img width="1464" height="1062" alt="Screenshot 2026-12-04 022836" src="https://github.com/user-attachments/assets/b33ebc8a-2cd8-4e7a-aea2-8ab144cfd692" />
 
 ## Run with Docker
     docker compose up -d --build          # http://localhost:8181  (APP_PORT=9000 to change)
