@@ -1,4 +1,4 @@
-# Bitwise Thought logo page
+# [BitwiseThought.net](https://bitwisethought.net/)
 
 [![Tests](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml/badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
 [![Coverage](badges/coverage-badge.svg)](https://github.com/BitwiseThought-net/site/actions/workflows/tests-node.yml)
