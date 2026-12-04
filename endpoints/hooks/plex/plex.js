@@ -21,6 +21,7 @@
 // rename the whole folder to _plex (names starting with "_" are ignored by the loader).
 
 const crypto = require("crypto");
+const { createWindowLimiter } = require("../../../lib/rate-limit");
 
 // --- Helpers (pure, no I/O) ---------------------------------------------------------------------------
 
@@ -28,6 +29,14 @@ const PLAY_EVENTS = new Set(["media.play", "media.resume"]);
 const MIN_SHOW_MS = 10 * 1000; // never show for less than this
 const MAX_SHOW_MS = 12 * 60 * 60 * 1000; // never show for more than this, whatever Plex reports
 const THUMB_TTL_SECONDS = 7 * 24 * 3600; // uploaded thumbnails are deleted after a week
+
+// Two budgets, per minute, in total (the webhook has one sender, Plex), as a backstop in case the secret path
+// ever leaks (review finding F11 part 2). Keeping them apart is the point: ignored events must never use up
+// the room that real plays need.
+//   intake  every request that reaches the webhook, before its body is read: generous, it only stops floods
+//   writes  only a play that is about to be stored: the strict one
+const INTAKE_BUDGET = 120;
+const WRITE_BUDGET = 30;
 
 // Identify the image by its first bytes. The client's Content-Type and filename are never trusted.
 function sniffImage(buf) {
@@ -126,16 +135,12 @@ module.exports = {
       limits: { fileSize: 2 * 1024 * 1024, files: 2, fields: 8, fieldSize: 1024 * 1024, parts: 12 },
     }).any();
 
-    // Backstop in case the secret path ever leaks: at most 30 webhooks a minute in total.
-    let windowStart = 0;
-    let accepted = 0;
-    const overBudget = () => {
-      const now = Date.now();
-      if (now - windowStart > 60 * 1000) {
-        windowStart = now;
-        accepted = 0;
-      }
-      return ++accepted > 30;
+    const intake = createWindowLimiter({ limit: INTAKE_BUDGET, windowMs: 60 * 1000, maxKeys: 1 });
+    const writes = createWindowLimiter({ limit: WRITE_BUDGET, windowMs: 60 * 1000, maxKeys: 1 });
+    const ALL = "all"; // one sender, so one key
+    const tooMany = (res, wait) => {
+      res.set("Retry-After", String(wait));
+      return res.status(429).json({ error: "Too many webhooks" });
     };
 
     router.post(
@@ -143,10 +148,8 @@ module.exports = {
       (req, res, next) => {
         res.set("Cache-Control", "no-store");
         if (!req.is("multipart/form-data")) return res.status(415).json({ error: "Expected multipart/form-data" });
-        if (overBudget()) {
-          res.set("Retry-After", "60");
-          return res.status(429).json({ error: "Too many webhooks" });
-        }
+        const wait = intake.take(ALL);
+        if (wait) return tooMany(res, wait);
         next();
       },
       upload,
@@ -178,6 +181,11 @@ module.exports = {
 
         const contentType = sniffImage(thumbFile.buffer); // judged by content, never by the client's headers
         if (!contentType) return res.status(400).json({ error: "thumbnail is not a JPEG or PNG image" });
+
+        // Only here, once the play is about to be stored: events that were ignored, other accounts' plays and
+        // plays that were refused above never use the write budget.
+        const wait = writes.take(ALL);
+        if (wait) return tooMany(res, wait);
 
         const now = Date.now();
         const expiry = new Date(now + showForMs(payload, ctx.config.defaultExpiryMs));

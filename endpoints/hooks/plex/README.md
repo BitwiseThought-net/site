@@ -77,7 +77,7 @@ It also uses the site-wide `PUBLIC_URL` (to print a complete URL) and `DEFAULT_E
 - The random path is the credential (128 bits; Plex cannot send a token). Anyone who has the URL can post
   thumbnails, so keep it private and serve the site over HTTPS. It appears in the container log by design, and in
   reverse-proxy access logs, so treat those logs as sensitive. Rotate it if it leaks.
-- A wrong or missing path is a plain 404, and the webhook is capped at 30 requests per minute in total as a backstop.
+- A wrong or missing path is a plain 404. As a backstop the webhook has two budgets per minute in total: 120 requests of any kind (counted before the body is read), and 30 plays that are actually stored. Ignored events never use up the room for real plays; over either budget the answer is 429 with `Retry-After`.
 - The server never fetches anything from Plex or from the thumbnail's metadata paths; it only stores the uploaded file.
 - `/thumb/<id>` is public (the page needs it) but unguessable (128-bit random id).
 - The page publicly shows what is playing, including its title. `PLEX_ACCOUNT` limits whose plays show;
@@ -110,11 +110,11 @@ Removing it does not touch the database. To clean up, in `mongosh`: `db.plex_thu
 | `settings.test.js` | `PLEX_ACCOUNT`, the retired `PLEX_WEBHOOK_PATH`, and a missing `PUBLIC_URL`. |
 | `disabled.test.js` | `PLEX_WEBHOOK=off` leaves no trace and does not affect other endpoints. |
 | `index-failure.test.js` | The hook still works if the database refuses to create its index. |
-| `budget.test.js` | The 30-requests-a-minute cap. |
-| `starvation.test.js` | (skipped until fixed) ignored events should not use up the cap; see `SECURITY_REVIEW.md` F11 part 2. |
+| `budget.test.js` | The two budgets (120 requests, 30 stored plays) and exactly what counts toward each. |
+| `starvation.test.js` | A burst of ignored events does not stop a real play (F11 part 2). |
 | `cli.test.js` | `show` and `rotate` from the command line. |
 
 `_testkit.js` starts the whole server with this hook's settings cleaned (`startPlexServer`) and sends what Plex sends
-(`plexClient().postPlex`, `playPayload`, `fakePng`, `fakeJpeg`). Keep fewer than 30 requests reaching the webhook in
-any one test file: the cap would answer 429. Tests for findings that are not fixed yet are skipped by default;
+(`plexClient().postPlex`, `playPayload`, `fakePng`, `fakeJpeg`). Keep fewer than 30 stored plays, and fewer than 120
+requests of any kind, reaching the webhook in any one test file: the budgets would answer 429. Tests for findings that are not fixed yet are skipped by default;
 `RUN_PENDING=1 npm test` runs them.

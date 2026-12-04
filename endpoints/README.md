@@ -49,6 +49,11 @@ module.exports = {
 | `ctx.util` | `safe(handler)` wraps async handlers so a throw becomes a JSON 500; `jsonErrorHandler`; `parseDuration`, `parseExpiry`, `normalizeUrl`, `cleanTitle`, `normalizeTitle` (the shared record validation, `lib/record.js`) |
 | `ctx.fatal(message)` | `throw ctx.fatal("...")` stops the whole server with that message (use for a configuration mistake) |
 
+Need a rate limit? `lib/rate-limit.js` exports `createWindowLimiter({ limit, windowMs })`, a factory: build one limiter per
+policy and decide what counts (`blocked(key)`, `hit(key)`, or `take(key)` for both at once). `lib/record-api.js` counts only
+wrong tokens with one; a hook can require it with a relative path (`require("../../../lib/rate-limit")`), since `lib/` is
+allowed.
+
 Read your own settings from `process.env` (document them in your folder's `.env.example` if it is a hook, otherwise in the root one). Use only `ctx` and `lib/` for shared
 things, so the file works at any depth and does not depend on other endpoint files.
 

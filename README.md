@@ -34,6 +34,7 @@ endpoint lives in its own file under `endpoints/`, and `server.js` never names t
 | `endpoints/mind.js` | `POST <API_ENDPOINT>` (default `/api/mind`), add a record for the brain, with a bearer token |
 | `endpoints/background.js` | `POST <API_BACKGROUND_ENDPOINT>` (default `/api/background`), add a record for the area behind the head, with a bearer token |
 | `lib/record-api.js` | not an endpoint: the code the two record endpoints share (token check, throttle, validation) |
+| `lib/rate-limit.js` | not an endpoint: `createWindowLimiter`, the rate-limiter factory behind the wrong-token throttle and the hook's request budgets |
 | `endpoints/hooks/<name>/` | one folder per hook (a webhook or other integration): its code (`<name>.js`), `README.md`, `.env.example` for its settings, and its tests. Whatever folders are there are loaded; see "Hooks" below |
 
 **Add** an endpoint: drop a `*.js` file into `endpoints/` (subfolders are fine). A hook gets a folder of its own under
@@ -134,7 +135,7 @@ Copy the template once, then edit it (`.env` is git-ignored and never copied int
 | `API_TOKEN`      | *(empty)*       | secret bearer token, at least 32 characters (`openssl rand -hex 32`). Both endpoints are disabled (503) until it is set. |
 | `DEFAULT_EXPIRY` | `24h`           | expiry used when a request has none: `30s`, `5m`, `2h`, `1h30m` |
 | `PUBLIC_URL`     | *(unset)*       | your site's address, e.g. `https://bitwisethought.net`; hooks use it to print complete URLs |
-| `TRUST_PROXY`    | *(unset)*       | number of reverse proxies in front of the app (e.g. `1`), so rate limiting sees real client IPs |
+| `TRUST_PROXY`    | *(unset)*       | the exact number of reverse proxies in front of the app (e.g. `1`), so the wrong-token throttle sees real client addresses. Never `true`: that would trust a client-supplied `X-Forwarded-For`. |
 | `APP_PORT`       | `8181`          | host port (read by docker compose) |
 
 Each hook reads its own settings too. They are listed in the hook's folder (`endpoints/hooks/<name>/.env.example`, explained in its `README.md`); copy the lines you want into this `.env`.
@@ -168,7 +169,7 @@ Unknown fields are rejected (so a typo like `expires` can't silently use the def
 
 **Responses:** `201` `{"id", "url", "expiry", "usedDefaultExpiry"}` plus `"title"` when one was stored | `400` invalid input
 (message says why) | `401` missing/wrong token | `413` body over 4 KB | `415` not `application/json` |
-`429` too many failed attempts (10 per minute per IP, counted across both endpoints together; `Retry-After` is sent) |
+`429` too many wrong tokens from one address (10 per minute, counted across both endpoints together; `Retry-After` is the seconds left) |
 `503` API disabled or database down.
 
 **Security notes**
@@ -176,6 +177,7 @@ Unknown fields are rejected (so a typo like `expires` can't silently use the def
 - The endpoint paths are *not* secrets to rely on: the token is the protection. A non-default path just cuts scanner noise.
 - **Use HTTPS.** The container speaks plain HTTP, so anyone on the network path can read the token. Put it behind a
   TLS reverse proxy and set `TRUST_PROXY=1`. On localhost this doesn't matter.
+- **The throttle counts only wrong tokens, and a correct token is never throttled.** The address the app sees is not always the real client (behind a proxy that does not forward client addresses, every visitor shares one), so it must never be able to lock the owner out. The protection against guessing is the token itself: use a long random one (`openssl rand -hex 32`); the throttle only keeps strangers' wrong guesses from flooding the log.
 - To rotate the token, change `API_TOKEN` in `.env` and run `docker compose up -d`.
 - No CORS headers are sent, so pages on other sites can't call them; use them from servers, scripts or curl.
 - URLs are validated by one shared rule (`lib/record.js`) used by both endpoints, `seed.js` and the page's read path.
