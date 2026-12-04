@@ -1,13 +1,12 @@
 "use strict";
-// Review finding F11 part 2: every request to the webhook uses the 30-per-minute budget,
-// including events the server ignores (pause, stop, scrobble, library.new). A burst of those,
-// for example from a library import, can leave no room for a real "play".
-// This documents the behaviour we want; it is skipped (see testlib/pending.js) until the limiter counts only writes.
+// Review finding F11 part 2 (fixed): events the server ignores (pause, stop, scrobble, library.new) used to use
+// the same budget as real plays, so a burst of them, for example from a library import, could leave no room for
+// a real "play". Ignored events now only count against the generous intake budget; the strict write budget
+// counts plays that are stored. (The budgets in detail: budget.test.js.)
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { startPlexServer } = require("../_testkit");
-const pending = require("../../../../testlib/pending");
 const { plexClient, fakePng, playPayload } = require("../_testkit");
 
 let srv, c;
@@ -18,7 +17,7 @@ before(async () => {
 after(() => srv.stop());
 
 describe("ignored events and the webhook budget", () => {
-  it("a burst of ignored events does not stop a real play from being accepted", pending("F11"), async () => {
+  it("a burst of ignored events does not stop a real play from being accepted", async () => {
     for (let i = 0; i < 40; i++) {
       await c.postPlex(srv.webhookPath(), playPayload({ event: "library.new" }), null);
     }

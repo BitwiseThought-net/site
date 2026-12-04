@@ -17,7 +17,7 @@ tests run against the real server code with MongoDB replaced by an in-memory sta
 |----|----------|--------|-------|
 | F9 | medium if the webhook URL leaks | open | Webhook uploads can fill the server's disk |
 | F10 | low (accepted by owner) | open | The webhook secret appears in logs and in plaintext in MongoDB |
-| F11 part 2 | low | open | The webhook cap counts ignored events, so they can starve real plays |
+| F11 part 2 | low | **fixed, verified** | The webhook cap counted ignored events, so they could starve real plays |
 | F18 | low | open | A broken percent-encoding in `/thumb/<id>` gives a 500 and a log line |
 | F14 | info | open | Uploaded image checks are shallow (magic bytes only) |
 | F16 | info (by design) | open | The public page reveals what is playing, with its title |
@@ -33,7 +33,7 @@ No critical issue was found in this hook. What it does and how it is configured 
 
 ### F9 (medium if the Plex URL leaks, open): webhook uploads can fill the server's disk
 
-- Location: `plex.js`: `fileSize: 2 MB`, global cap 30 requests per minute, thumbnails kept 7 days (`THUMB_TTL_SECONDS`).
+- Location: `plex.js`: `fileSize: 2 MB`, write budget 30 plays per minute in total (`WRITE_BUDGET`), thumbnails kept 7 days (`THUMB_TTL_SECONDS`).
 - Problem: anyone who learns the webhook URL (F10 below; and F17 in the site-wide review, a database console that can read the stored secret) can store up to 30 images of 2 MB per minute, about 86 GB per day, and nothing is deleted until each image is 7 days old. A full disk would take down MongoDB and the rest of the host. The attacker controls everything the handler checks (`event: "media.play"`, `owner: true`, a JPEG or PNG header).
 - Fix (combine): lower `fileSize` to what real posters need (usually well under 1 MB); shorten the thumbnail TTL (for example 1 day) and cap the stored count by deleting the oldest beyond a limit:
 
@@ -53,15 +53,12 @@ if (old.length) await thumbs().deleteMany({ _id: { $in: old.map((d) => d._id) } 
 - Residual risk: anywhere the container or proxy log is copied (log shippers, support bundles, pasted bug reports) now contains a write credential, and a database reader (site-wide F4 and F17) can read it. Impact of a leak is limited to adding images to the page and F9, not code execution.
 - Options that keep the owner's behaviour: keep logs private and on the host; have the proxy mask or not log the `/hooks/plex/` path; print the full URL only when it is first created and otherwise hint at the `show` command (`node endpoints/hooks/plex/plex.js show`); rotate periodically with the `rotate` command. Never paste log output containing `/hooks/plex/<hex>` into issues or the repo.
 
-### F11 part 2 (low, open): the webhook cap counts every request, including ignored events
+### F11 part 2 (low, FIXED and verified): the webhook cap counted every request, including ignored events
 
-- Location: `plex.js`, `overBudget()`. (Part 1 of F11, the wrong-token throttle on the records API, is in the site-wide review.)
-- Problem: `overBudget()` runs before the body is read, so pause, stop, scrobble, rating and `library.new` events all use the
-  30-per-minute budget. A bulk library import can send many `library.new` events and starve real play events (tested: after
-  a burst of ignored events, a genuine play is refused with 429).
-- Fix: two budgets, a generous one before parsing (for example 120 per minute) and a strict one only for events that write
-  (for example 10 per minute, applied after the event and account checks). The lower write budget also helps F9.
-- Tests: `test/starvation.test.js` (skipped, `pending("F11")`); `test/budget.test.js` covers the cap itself and passes.
+- Review 1 found that one counter, checked before the body was read, was used by every request, so pause, stop, scrobble, rating and `library.new` events all used the 30-per-minute budget. A bulk library import could send many `library.new` events and starve real play events (a genuine play was refused with 429).
+- Now there are two budgets, per minute in total, both made with `createWindowLimiter` (`lib/rate-limit.js`): **intake** (`INTAKE_BUDGET`, 120) counts every request that reaches the webhook before its body is read and only stops floods; **writes** (`WRITE_BUDGET`, 30) counts only a play that is about to be stored, after the event, account, thumbnail and image checks. Ignored events, other accounts' plays, plays without a thumbnail and refused uploads never use the write budget. `Retry-After` is the real seconds left in the minute.
+- Not changed: the write budget is still 30, not the "about 10" suggested under F9. It is one constant (`WRITE_BUDGET`) if you want it lower.
+- Tests: `test/starvation.test.js` (a burst of ignored events does not stop a real play) and `test/budget.test.js` (both budgets, and exactly what does and does not count). Deliberately counting ignored events against the write budget, or removing the intake budget, makes them fail. (Part 1 of F11, the wrong-token throttle on the record endpoints, is in the site-wide review.)
 
 ### F18 (low, open): a broken percent-encoding in `/thumb/<id>` gives a 500 and a log line
 
@@ -90,5 +87,5 @@ if (old.length) await thumbs().deleteMany({ _id: { $in: old.map((d) => d._id) } 
   removing the folder breaks the rest of the project.
 - Use only `ctx` and `lib/` from the site. Do not log the secret path anywhere except the startup line and the `show` command.
 - Tests for findings not fixed yet are skipped by default (`testlib/pending.js`); `RUN_PENDING=1 npm test` runs them. When you fix
-  one, remove its `pending("Fnn")` so it always runs. The ones here are F11 (`test/starvation.test.js`) and F18 (`test/webhook.test.js`).
-- Keep fewer than 30 requests reaching the webhook in any single test file (the cap answers 429 beyond that).
+  one, remove its `pending("Fnn")` so it always runs. The one left here is F18 (`test/webhook.test.js`).
+- Keep fewer than 30 stored plays, and fewer than 120 requests of any kind, reaching the webhook in any single test file (the budgets answer 429 beyond that; `budget.test.js` starts a server per group for this reason).

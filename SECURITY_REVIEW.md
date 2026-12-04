@@ -50,7 +50,7 @@ Hook-specific findings (F9, F10, F11 part 2, F14, F16 and the F18 trigger) are k
 | F3 | medium | open (partly done) | No CSP or security headers, inline script/style, no TLS in the bundle. `X-Powered-By` is disabled |
 | F4 | medium | open | MongoDB has no authentication; published on `127.0.0.1:27018`; README says otherwise |
 | F5 | low | open | Container and port hardening |
-| F11 | low | open | The wrong-token throttle also blocks a valid token |
+| F11 | low | **fixed, verified** | The wrong-token throttle also blocked a valid token (part 2, the hook's request cap, is in the hook's review) |
 | F12 | low now, medium once public | open | `auto-pr.yml`: script injection through the branch name, unpinned action, broad permissions |
 | F13 | low | open | `.gitignore` is too narrow for a public repository |
 | F18 | low | **new, open** | A broken percent-encoding in a route parameter gives a 500 and a log line |
@@ -215,22 +215,13 @@ bitwisethought-net:
   The app does not write to disk; add `tmpfs: [/tmp]` if something needs a writable path. A read-only container also makes F19 safer (code in `endpoints/` cannot be altered from inside). `API_TOKEN` is a container environment variable, so anyone with Docker access can read it with `docker inspect`; treat Docker access as admin access.
 - Test: `test/repo-hygiene.test.js` "the app container is read-only, drops capabilities and cannot gain privileges" (skipped, `pending("F5")`).
 
-### F11 (low, open): the wrong-token throttle can lock out the owner
+### F11 (low, FIXED and verified): the wrong-token throttle could lock out the owner
 
-- **A valid token is throttled too.** `requireToken()` in `lib/record-api.js` checks the per-IP failure counter before the token (one counter for both record endpoints). After 10 wrong tokens, the correct token from the same IP also gets 429 (test: `server-ratelimit.test.js`). Behind a reverse proxy without `TRUST_PROXY`, every client shares the proxy's IP, so any visitor sending 10 bad requests a minute locks the owner out. With `TRUST_PROXY=true` (instead of a hop count such as `1`) clients could spoof `X-Forwarded-For`; with `TRUST_PROXY` unset a spoofed header is ignored (tested). Fix: accept a correct token first; throttle only wrong guesses (a 32+ character token cannot be guessed):
-
-```js
-const m = /^Bearer\s+(\S+)$/i.exec(req.get("authorization") || "");
-if (m && tokenMatches(m[1])) return next();   // a correct token is never throttled
-const wait = secondsBlocked(req.ip);
-if (wait) { res.set("Retry-After", String(wait)); return res.status(429).json({ error: "Too many failed attempts; try again later" }); }
-recordFailure(req.ip);
-res.set("WWW-Authenticate", 'Bearer realm="mind"');
-return res.status(401).json({ error: "Missing or invalid token" });
-```
-
-   Document that `TRUST_PROXY` must be the exact number of proxies (for example `1`), never `true`.
-- Test: `server-ratelimit.test.js` "still accepts the correct token from a throttled address" (skipped, `pending("F11")`). (A second part of F11, a request cap in a hook that can be starved by ignored events, is in that hook's own review.)
+- Review 1 found that `requireToken()` checked the per-IP failure counter before the token, so after 10 wrong tokens even the correct token from that address got 429. Behind a reverse proxy without `TRUST_PROXY`, every client shares the proxy's address, so anyone sending 10 bad requests could lock the owner out of both record endpoints.
+- Now: `requireToken()` in `lib/record-api.js` accepts a correct token first and never throttles it. Only wrong (or missing or malformed) tokens are counted; once an address has used up 10 in a minute, further wrong tokens get 429 with the real seconds left in `Retry-After`. One counter covers both record endpoints. The counter is a `createWindowLimiter` from `lib/rate-limit.js`, a factory shared with the hook budgets, with its own tests (`rate-limit.test.js`).
+- Consequence to know about: the throttle no longer slows guessing at all (a guess is checked whatever the address has done); it only keeps strangers' wrong guesses from flooding the log. The protection is the token's strength: the app requires 32 characters, and `openssl rand -hex 32` gives 256 bits.
+- `TRUST_PROXY` is documented in `README.md` and `.env.example` as the exact number of proxies (for example `1`), never `true`.
+- Tests: `server-ratelimit.test.js` (correct token accepted from a throttled address, on either endpoint; correct tokens not counted; a flood from a shared address cannot lock the owner out; missing and malformed tokens count as wrong). Deliberately breaking the order or counting correct tokens makes them fail. Part 2 of F11 (the hook's request cap) is in that hook's own review.
 
 
 ### F12 (low now, medium once the repo is public, open): GitHub Actions `auto-pr.yml`
@@ -342,7 +333,7 @@ Before making the repository public:
 
 For the running server (these do not block publishing, but publishing makes them easier to target):
 
-4. F4 (Mongo authentication, remove the Mongo port, fix the README line), F11 (rate limiter), and the findings in each hook's own review (disk use, request caps).
+4. F4 (Mongo authentication, remove the Mongo port, fix the README line), and the findings in each hook's own review (disk use).
 5. F1 (lockfile and `npm ci`) and F2 (caching).
 6. F3 (move inline code to files, CSP and headers, TLS at the proxy), then F8 and F5.
 7. F18, F15 and the informational findings in the hooks' reviews (optional hardening).
@@ -366,5 +357,5 @@ For the running server (these do not block publishing, but publishing makes them
 - A CSP change must be tested in a browser (logo, brain mask, hover label, and any image a hook serves). Update `FUTURE_IDEAS.md` if the script moves to `public/app.js`.
 - Update `README.md` when behaviour changes (for example the Mongo `ports` note in F4 and the missing `compooss` description in F17).
 - Each hook has its own folder under `endpoints/hooks/` holding its endpoint, a `test/` folder with its tests, a README and its settings example. Put a hook's tests there, not in the root `test/`; the loader ignores test files and folders and `.dockerignore` keeps them out of the image. Nothing outside a hook's folder may mention the hook by name (`test/hook-folders.test.js` enforces it), so hook-specific findings go in the hook's own `SECURITY_REVIEW.md`.
-- Tests: `npm test` must stay green. When you fix a finding that has a skipped test, remove its `pending("Fnn")` so it runs for good; `RUN_PENDING=1 npm test` lists what is still open. The pending tests that fail today are: F2, F3 (2), F4, F5, F11 (2), F12, F13, F17 (2), F18.
+- Tests: `npm test` must stay green. When you fix a finding that has a skipped test, remove its `pending("Fnn")` so it runs for good; `RUN_PENDING=1 npm test` lists what is still open. The pending tests that fail today are: F2, F3 (2), F4, F5, F12, F13, F17 (2), F18.
 - After changes: run `docker compose up -d --build`, load `/`, add a record with `docker compose exec bitwisethought-net ./add-record.sh "<https-url>" 30s`, confirm the image appears and then reverts after expiry, exercise each hook as its README describes, and read the `Endpoints (endpoints/):` lines in the startup log for any `failed`.
