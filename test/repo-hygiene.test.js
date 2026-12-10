@@ -160,7 +160,7 @@ describe(".gitignore", () => {
     assert.ok(lines.includes("junit.xml"));
   });
 
-  it("also ignores .env.local, .env.production and similar, but keeps .env.example", pending("F13"), () => {
+  it("also ignores .env.local, .env.production and similar, but keeps .env.example", () => {
     assert.ok(lines.includes(".env.*"), ".env.* is not ignored");
     assert.ok(lines.includes("!.env.example"), ".env.example must stay tracked");
   });
@@ -320,7 +320,7 @@ describe("GitHub workflows", () => {
     assert.deepEqual(lintWorkflow(fs.readFileSync(path.join(dir, "tests-node.yml"), "utf8")), []);
   });
 
-  it("the auto pull request workflow follows them too", pending("F12"), () => {
+  it("the auto pull request workflow follows them too", () => {
     assert.deepEqual(lintWorkflow(fs.readFileSync(path.join(dir, "auto-pr.yml"), "utf8")), []);
   });
 });

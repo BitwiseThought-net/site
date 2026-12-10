@@ -1,4 +1,11 @@
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.sqlite
+*.bak
 node_modules/
 *.zip
 coverage/
