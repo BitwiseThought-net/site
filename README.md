@@ -118,6 +118,10 @@ The answer is worked out from the records as they are stored today:
   uploaded after a while (see its README).
 - Everyone can use `t`, so every past record and its title stays visible to any visitor.
 
+## Page title
+The title is `BitwiseThought - <title of the mind record>`, or just `BitwiseThought` when nothing with a title is on the
+mind. It follows `t`, and link previews use it too.
+
 ## Link previews
 Facebook and other sites do not run the page's script, so the server draws the preview picture:
 `GET /preview.png?t=...` shows the same records as the page does for that `t`, and the page's `og:image` tag carries
