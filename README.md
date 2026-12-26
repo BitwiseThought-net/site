@@ -33,6 +33,7 @@ endpoint lives in its own file under `endpoints/`, and `server.js` never names t
 | file | endpoint |
 |------|----------|
 | `endpoints/logo.js` | `GET /api/logo`, what the page should show right now |
+| `endpoints/preview.js` | `GET /preview.png`, the link-preview picture, and the page itself with its `og:image` |
 | `endpoints/mind.js` | `POST <API_ENDPOINT>` (default `/api/mind`), add a record for the brain, with a bearer token |
 | `endpoints/background.js` | `POST <API_BACKGROUND_ENDPOINT>` (default `/api/background`), add a record for the area behind the head, with a bearer token |
 | `lib/record-api.js` | not an endpoint: the code the two record endpoints share (token check, throttle, validation) |
@@ -116,6 +117,15 @@ The answer is worked out from the records as they are stored today:
   replaced, the new picture shows. A hook may also delete the images it
   uploaded after a while (see its README).
 - Everyone can use `t`, so every past record and its title stays visible to any visitor.
+
+## Link previews
+Facebook and other sites do not run the page's script, so the server draws the preview picture:
+`GET /preview.png?t=...` shows the same records as the page does for that `t`, and the page's `og:image` tag carries
+the link's `t`. Set `PUBLIC_URL` if the site is not at `https://bitwisethought.net`.
+
+To draw it, the server downloads the record's images. It refuses private network addresses, and stops at 10 MB or
+5 seconds. An image that cannot be loaded leaves that layer on its default look. Animated images show their first
+frame.
 
 ## How the images are shown
 **Mind ("what's on my mind").** Any image works, at any size or aspect ratio. The page scales it to completely cover
@@ -204,7 +214,7 @@ Unknown fields are rejected (so a typo like `expires` can't silently use the def
 - To rotate the token, change `API_TOKEN` in `.env` and run `docker compose up -d`.
 - No CORS headers are sent, so pages on other sites can't call them; use them from servers, scripts or curl.
 - URLs are validated by one shared rule (`lib/record.js`) used by both endpoints, `seed.js` and the page's read path.
-  The page never fetches or proxies an image: each visitor's browser loads it directly from the URL.
+  The page loads each image directly from its URL; only the link preview downloads it on the server (see "Link previews").
 
 ## Hooks: `endpoints/hooks/<name>/`
 A hook is a self-contained folder: its code, a `README.md` (what it does, how to set it up, its security notes), a
