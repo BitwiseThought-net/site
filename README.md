@@ -96,6 +96,27 @@ titles through the logo's `aria-label`). The server cleans titles (control and t
 200 characters at most) and the page shows them as plain text, never as HTML. A hook that writes records can set a title
 too; `add-record.sh` does not.
 
+## Linking to a moment in time: `?t=`
+Add `t`, a time in milliseconds since the Unix epoch (UTC), to see the page as it was then:
+
+    https://bitwisethought.net/?t=1798000000000
+
+To get a value: `date +%s%3N` (Linux, now), `Date.now()` (browser console, now), or
+`Date.parse("2026-12-20T18:30:00-08:00")` (a chosen moment).
+
+Each layer shows the newest record that had been added by `t` and had not expired at `t`. The page stays on that
+moment: it does not refresh. `GET /api/logo?t=...` answers the same way. A time in the future means now; a value
+that is not a whole number gets `400` from the API and the default look on the page.
+
+The answer is worked out from the records as they are stored today:
+
+- A deleted record is gone from the past too, and an edited one shows its edited values. Cancelling an image by
+  moving its `expiry` into the past also removes it from the history after that new time.
+- An image is loaded from its URL now. If it has been removed, that layer shows its default look; if it has been
+  replaced, the new picture shows. A hook may also delete the images it
+  uploaded after a while (see its README).
+- Everyone can use `t`, so every past record and its title stays visible to any visitor.
+
 ## How the images are shown
 **Mind ("what's on my mind").** Any image works, at any size or aspect ratio. The page scales it to completely cover
 the brain (object-fit: cover, centred), tilts it 16 degrees clockwise like the original digit rows, and clips it to the

@@ -1,7 +1,7 @@
 "use strict";
 // A tiny in-memory stand-in for the `mongodb` package, so the tests need no database and no network.
 // It implements only what this project uses: MongoClient#connect/db/close, and on collections
-// find(filter) with $or, $gt and $type, sort({_id: -1}), limit, next, toArray and for-await iteration,
+// find(filter) with $and, $or, $gt, $lte, $not and $type, sort({_id: -1}), limit, next, toArray and for-await iteration,
 // plus insertOne, findOne, updateOne (upsert, $set, $setOnInsert), deleteOne and createIndex, and on the
 // database listCollections and renameCollection.
 // An operator it does not know throws, so a test never passes by accident on a query it ignored. Documents are kept in plain arrays that tests can read and write directly.
@@ -32,13 +32,15 @@ function rows(dbName, collName) {
 // Same comparison Mongo's sort({_id: -1}) gives for our string ids.
 const byIdDescending = (a, b) => (a._id < b._id ? 1 : a._id > b._id ? -1 : 0);
 
-// A small query matcher: equality, $or, and {$gt, $type} on a field. Like MongoDB, $gt only matches
+// A small query matcher: equality, $or, and {$gt, $lte, $not, $type} on a field. Like MongoDB, $gt and $lte only match
 // values of the same type (a Date is never greater than a string).
 function fieldMatches(value, condition) {
   const isOperators = condition && typeof condition === "object" && !(condition instanceof Date) && !Buffer.isBuffer(condition);
   if (!isOperators) return value === condition;
   return Object.entries(condition).every(([operator, argument]) => {
     if (operator === "$gt") return value instanceof Date && argument instanceof Date && value.getTime() > argument.getTime();
+    if (operator === "$lte") return value instanceof Date && argument instanceof Date && value.getTime() <= argument.getTime();
+    if (operator === "$not") return !fieldMatches(value, argument);
     if (operator === "$type") {
       if (argument === "string") return typeof value === "string";
       if (argument === "date") return value instanceof Date;
@@ -50,6 +52,7 @@ function fieldMatches(value, condition) {
 
 function matches(doc, filter) {
   return Object.entries(filter || {}).every(([key, condition]) => {
+    if (key === "$and") return condition.every((f) => matches(doc, f));
     if (key === "$or") return condition.some((f) => matches(doc, f));
     if (key.startsWith("$")) throw new Error(`stub: unsupported operator ${key}`);
     return fieldMatches(doc[key], condition);

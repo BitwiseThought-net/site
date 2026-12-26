@@ -150,6 +150,12 @@
 
   const serverNow = () => Date.now() + skewMs;
 
+  // ?t=<ms since the Unix epoch> shows the picture as it was at that moment. It never changes, so nothing
+  // is scheduled or re-checked. The server validates the value.
+  const at = new URLSearchParams(location.search).get("t");
+  const frozen = at !== null;
+  const apiUrl = frozen ? "/api/logo?t=" + encodeURIComponent(at) : "/api/logo";
+
   // ---- Hover label: the title of what is under the mouse ---------------------------------------------
   // Only the brain and the background have labels, and only when their record has a title. The default
   // look (bits lines, plain black disc) never has one. The head outline is drawn over both, so which one is
@@ -292,6 +298,7 @@
     return times.length ? Math.min(...times) : undefined;
   };
   const scheduleNext = () => {
+    if (frozen) return;
     const next = earliestExpiry();
     if (next !== undefined) scheduleRefresh(next);
   };
@@ -302,13 +309,13 @@
 
     let data;
     try {
-      const res = await fetch("/api/logo", { cache: "no-store" });
+      const res = await fetch(apiUrl, { cache: "no-store" });
       data = await res.json();
       // Follow the server's clock (the Date header), not the visitor's, which may be wrong.
       const serverDate = Date.parse(res.headers.get("Date") || "");
       if (!isNaN(serverDate)) skewMs = serverDate - Date.now();
     } catch (e) {
-      if (mine !== run) return;
+      if (mine !== run || frozen) return;
       // Couldn't reach the server. Keep whatever is still valid until its own expiry; the rest goes
       // back to its default look.
       for (const layer of all) if (!(layer.state && serverNow() < layer.state.expiryMs)) clearLayer(layer);
@@ -333,7 +340,7 @@
   // when the page is visible again, re-check if something on screen has expired in the meantime.
   document.addEventListener("visibilitychange", () => {
     const next = earliestExpiry();
-    if (document.visibilityState === "visible" && next !== undefined && serverNow() >= next) refresh();
+    if (!frozen && document.visibilityState === "visible" && next !== undefined && serverNow() >= next) refresh();
   });
   window.addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
 
