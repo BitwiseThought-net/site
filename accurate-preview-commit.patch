@@ -1,0 +1,1029 @@
+From f350d300b2c2fac793077658043fa74bdc4a23b4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 10:51:58 -0800
+Subject: [PATCH] Draw link previews that match ?t=
+
+---
+ README.md                 |  12 +-
+ endpoints/preview.js      |  88 ++++++
+ lib/preview.js            | 123 ++++++++
+ package-lock.json         | 579 +++++++++++++++++++++++++++++++++++++-
+ package.json              |   3 +-
+ public/index.html         |   9 +
+ test/link-preview.test.js |  83 ++++++
+ 7 files changed, 893 insertions(+), 4 deletions(-)
+ create mode 100644 endpoints/preview.js
+ create mode 100644 lib/preview.js
+ create mode 100644 test/link-preview.test.js
+
+diff --git a/README.md b/README.md
+index 1e67292..33a37e3 100644
+--- a/README.md
++++ b/README.md
+@@ -33,6 +33,7 @@ endpoint lives in its own file under `endpoints/`, and `server.js` never names t
+ | file | endpoint |
+ |------|----------|
+ | `endpoints/logo.js` | `GET /api/logo`, what the page should show right now |
++| `endpoints/preview.js` | `GET /preview.png`, the link-preview picture, and the page itself with its `og:image` |
+ | `endpoints/mind.js` | `POST <API_ENDPOINT>` (default `/api/mind`), add a record for the brain, with a bearer token |
+ | `endpoints/background.js` | `POST <API_BACKGROUND_ENDPOINT>` (default `/api/background`), add a record for the area behind the head, with a bearer token |
+ | `lib/record-api.js` | not an endpoint: the code the two record endpoints share (token check, throttle, validation) |
+@@ -117,6 +118,15 @@ The answer is worked out from the records as they are stored today:
+   uploaded after a while (see its README).
+ - Everyone can use `t`, so every past record and its title stays visible to any visitor.
+ 
++## Link previews
++Facebook and other sites do not run the page's script, so the server draws the preview picture:
++`GET /preview.png?t=...` shows the same records as the page does for that `t`, and the page's `og:image` tag carries
++the link's `t`. Set `PUBLIC_URL` if the site is not at `https://bitwisethought.net`.
++
++To draw it, the server downloads the record's images. It refuses private network addresses, and stops at 10 MB or
++5 seconds. An image that cannot be loaded leaves that layer on its default look. Animated images show their first
++frame.
++
+ ## How the images are shown
+ **Mind ("what's on my mind").** Any image works, at any size or aspect ratio. The page scales it to completely cover
+ the brain (object-fit: cover, centred), tilts it 16 degrees clockwise like the original digit rows, and clips it to the
+@@ -204,7 +214,7 @@ Unknown fields are rejected (so a typo like `expires` can't silently use the def
+ - To rotate the token, change `API_TOKEN` in `.env` and run `docker compose up -d`.
+ - No CORS headers are sent, so pages on other sites can't call them; use them from servers, scripts or curl.
+ - URLs are validated by one shared rule (`lib/record.js`) used by both endpoints, `seed.js` and the page's read path.
+-  The page never fetches or proxies an image: each visitor's browser loads it directly from the URL.
++  The page loads each image directly from its URL; only the link preview downloads it on the server (see "Link previews").
+ 
+ ## Hooks: `endpoints/hooks/<name>/`
+ A hook is a self-contained folder: its code, a `README.md` (what it does, how to set it up, its security notes), a
+diff --git a/endpoints/preview.js b/endpoints/preview.js
+new file mode 100644
+index 0000000..5b6befd
+--- /dev/null
++++ b/endpoints/preview.js
+@@ -0,0 +1,88 @@
++"use strict";
++// Link previews (Facebook and others) do not run the page's script, so the server draws the picture.
++//
++//   GET /preview.png?t=<ms>   the picture at that moment (without t: now)
++//   GET / and /index.html     the page, with og:image pointing at the preview for the link's own t
++//
++// Which records are shown is asked of GET /api/logo, so the preview follows the same rules as the page.
++
++const fs = require("fs");
++const path = require("path");
++const { render, download } = require("../lib/preview");
++
++const CACHE_SIZE = 50;
++const CACHE_MS = 10 * 60 * 1000; // an image may be replaced at the same address
++
++module.exports = {
++  register(router, ctx) {
++    const self = `http://127.0.0.1:${process.env.PORT || 8181}`;
++    const page = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
++    const cache = new Map(); // the two image addresses -> { made, png: Promise<Buffer> }
++
++    async function image(rec) {
++      if (!rec) return null;
++      return rec.url.startsWith("/") ? download(new URL(self + rec.url).href, { local: true }) : download(rec.url);
++    }
++
++    // Like the page: an image that cannot be loaded leaves that layer on its default look.
++    async function draw(records) {
++      let complete = true;
++      const [mind, background] = await Promise.all(
++        records.map((rec) =>
++          image(rec).catch((err) => {
++            complete = false;
++            console.warn("Preview: could not load an image:", err.message);
++            return null;
++          })
++        )
++      );
++      let png;
++      try {
++        png = await render({ mind, background });
++      } catch (err) {
++        complete = false;
++        console.warn("Preview: could not draw an image:", err.message);
++        // Keep whichever layer is good.
++        png = await render({ mind }).catch(() => render({ background }).catch(() => render()));
++      }
++      return { png, complete };
++    }
++
++    function cached(records) {
++      const key = JSON.stringify(records.map((rec) => rec && rec.url));
++      const hit = cache.get(key);
++      if (hit && Date.now() - hit.made < CACHE_MS) return hit.png;
++      const entry = { made: Date.now() };
++      entry.png = draw(records).then(({ png, complete }) => {
++        if (!complete && cache.get(key) === entry) cache.delete(key); // try again next time
++        return png;
++      });
++      cache.delete(key);
++      cache.set(key, entry);
++      if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
++      return entry.png;
++    }
++
++    router.get(
++      "/preview.png",
++      ctx.util.safe(async (req, res) => {
++        const query = req.query.t === undefined ? "" : `?t=${encodeURIComponent(String(req.query.t))}`;
++        const answer = await fetch(`${self}/api/logo${query}`, { signal: AbortSignal.timeout(5000) });
++        const state = answer.ok ? await answer.json() : {}; // a bad t: the default look, as on the page
++        const png = await cached([state.active ? state : null, state.background || null]);
++        res.set("Cache-Control", "public, max-age=300").type("png").send(png);
++      })
++    );
++
++    router.get(["/", "/index.html"], (req, res) => {
++      // Without t, the moment of this visit is used, so a preview cached elsewhere is never mistaken for a later one.
++      const t = typeof req.query.t === "string" && /^\d+$/.test(req.query.t) ? req.query.t : req.query.t === undefined ? String(Date.now()) : "invalid";
++      const html = page.replace(/(<meta property="og:image" content=")([^"]*)(">)/, (all, start, address, end) => {
++        const url = new URL(address);
++        const origin = ctx.config.publicUrl || url.origin;
++        return `${start}${origin}${url.pathname}?t=${t}${end}`;
++      });
++      res.set("Cache-Control", "no-cache").type("html").send(html);
++    });
++  },
++};
+diff --git a/lib/preview.js b/lib/preview.js
+new file mode 100644
+index 0000000..33f3961
+--- /dev/null
++++ b/lib/preview.js
+@@ -0,0 +1,123 @@
++"use strict";
++// Draws the page's picture on the server, for link previews. The geometry mirrors the CSS in
++// public/index.html: change one and change the other.
++
++const http = require("node:http");
++const https = require("node:https");
++const dns = require("node:dns");
++const net = require("node:net");
++const path = require("node:path");
++const sharp = require("sharp");
++
++const WIDTH = 1200;
++const HEIGHT = 630;
++const SIZE = 600; // the square stage, centred on the card
++const MAX_BYTES = 10 * 1024 * 1024;
++const MAX_PIXELS = 40e6;
++const TIMEOUT_MS = 5000;
++
++// ---- Fetching -------------------------------------------------------------------------------------------
++// The server must not be talked into reading its own network, so only public addresses are allowed.
++const blocked4 = new net.BlockList();
++for (const [ip, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
++  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) {
++  blocked4.addSubnet(ip, bits);
++}
++const global6 = new net.BlockList();
++global6.addSubnet("2000::", 3, "ipv6");
++const tunnel6 = new net.BlockList(); // Teredo and 6to4 carry an IPv4 address inside
++tunnel6.addSubnet("2001::", 32, "ipv6");
++tunnel6.addSubnet("2002::", 16, "ipv6");
++
++function isPublicAddress(address) {
++  if (net.isIPv4(address)) return !blocked4.check(address);
++  return net.isIPv6(address) && global6.check(address, "ipv6") && !tunnel6.check(address, "ipv6");
++}
++
++// DNS lookup that refuses private answers. The connection uses exactly the address that was checked.
++function publicLookup(hostname, options, callback) {
++  dns.lookup(hostname, { ...options, all: true }, (err, list) => {
++    if (err) return callback(err);
++    if (!list.length || !list.every((a) => isPublicAddress(a.address))) return callback(new Error("address is not public"));
++    if (options.all) return callback(null, list);
++    callback(null, list[0].address, list[0].family);
++  });
++}
++
++// Downloads `url`. With `local`, the address is this app itself, so no address check and no redirects.
++function download(url, { local = false, redirects = 3, signal = AbortSignal.timeout(TIMEOUT_MS) } = {}) {
++  return new Promise((resolve, reject) => {
++    const u = new URL(url);
++    if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("not an http(s) address");
++    const host = u.hostname.replace(/^\[|\]$/g, "");
++    // An address written as numbers never goes through lookup, so it is checked here.
++    if (!local && net.isIP(host) && !isPublicAddress(host)) throw new Error("address is not public");
++    const request = (u.protocol === "https:" ? https : http).get(
++      u,
++      { signal, headers: { "User-Agent": "BitwiseThought-preview/1.0 (+https://bitwisethought.net)" }, ...(local ? {} : { lookup: publicLookup }) },
++      (res) => {
++        const { statusCode, headers } = res;
++        if (!local && statusCode >= 300 && statusCode < 400 && headers.location && redirects > 0) {
++          res.resume();
++          return resolve(download(new URL(headers.location, u).href, { redirects: redirects - 1, signal }));
++        }
++        if (statusCode !== 200) {
++          res.resume();
++          return reject(new Error(`HTTP ${statusCode}`));
++        }
++        const chunks = [];
++        let size = 0;
++        res.on("data", (chunk) => {
++          size += chunk.length;
++          if (size > MAX_BYTES) return request.destroy(new Error("image is too large"));
++          chunks.push(chunk);
++        });
++        res.on("end", () => resolve(Buffer.concat(chunks)));
++        res.on("error", reject);
++      }
++    );
++    request.on("error", reject);
++  });
++}
++
++// ---- Drawing --------------------------------------------------------------------------------------------
++const CLEAR = { r: 0, g: 0, b: 0, alpha: 0 };
++const BLACK = { r: 0, g: 0, b: 0, alpha: 1 };
++const canvas = (width, height, background) => sharp({ create: { width, height, channels: 4, background } });
++const asset = (name) =>
++  sharp(path.join(__dirname, "..", "public", "img", `${name}.png`)).resize(SIZE, SIZE).ensureAlpha().png().toBuffer();
++
++// An image covering a width x height frame (object-fit: cover), centred at (x, y) of the stage, tilted by
++// `angle` degrees clockwise, and clipped to the shape of `mask`. All positions are fractions of the stage.
++async function clipped(bytes, mask, { x, y, width, height, angle = 0 }) {
++  let frame = await sharp(bytes, { limitInputPixels: MAX_PIXELS })
++    .autoOrient()
++    .resize(Math.round(width * SIZE), Math.round(height * SIZE), { fit: "cover" })
++    .ensureAlpha()
++    .png()
++    .toBuffer();
++  if (angle) frame = await sharp(frame).rotate(angle, { background: CLEAR }).png().toBuffer();
++  const meta = await sharp(frame).metadata();
++  return canvas(SIZE, SIZE, CLEAR)
++    .composite([
++      { input: frame, left: Math.round(x * SIZE - meta.width / 2), top: Math.round(y * SIZE - meta.height / 2) },
++      { input: mask, blend: "dest-in" },
++    ])
++    .png()
++    .toBuffer();
++}
++
++/** The PNG card. `mind` and `background` are image bytes, or null for that layer's default look. */
++async function render({ mind = null, background = null } = {}) {
++  const [disc, bits, head, border] = await Promise.all(["black-circle", "bits", "head", "border"].map(asset));
++  const layers = [disc];
++  if (background) layers.push(await clipped(background, disc, { x: 0.5, y: 0.5, width: 0.675, height: 0.675 }));
++  layers.push(await canvas(SIZE, SIZE, BLACK).composite([{ input: bits, blend: "dest-in" }]).png().toBuffer());
++  layers.push(mind ? await clipped(mind, bits, { x: 0.5233, y: 0.3664, width: 0.382, height: 0.2607, angle: 16 }) : bits);
++  layers.push(head, border);
++  const left = (WIDTH - SIZE) / 2;
++  const top = (HEIGHT - SIZE) / 2;
++  return canvas(WIDTH, HEIGHT, BLACK).composite(layers.map((input) => ({ input, left, top }))).png().toBuffer();
++}
++
++module.exports = { render, download, isPublicAddress, publicLookup, WIDTH, HEIGHT };
+diff --git a/package-lock.json b/package-lock.json
+index 5a826d4..c1b3850 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -10,7 +10,8 @@
+       "dependencies": {
+         "express": "^4.21.2",
+         "mongodb": "^7.10.0",
+-        "multer": "^2.5.0"
++        "multer": "^2.5.0",
++        "sharp": "^0.35.6"
+       },
+       "devDependencies": {
+         "c8": "^12.0.0"
+@@ -26,6 +27,516 @@
+         "node": ">=18"
+       }
+     },
++    "node_modules/@emnapi/runtime": {
++      "version": "1.11.3",
++      "resolved": "https://registry.npmjs.org/@emnapi/runtime/-/runtime-1.11.3.tgz",
++      "integrity": "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==",
++      "license": "MIT",
++      "optional": true,
++      "dependencies": {
++        "tslib": "^2.4.0"
++      }
++    },
++    "node_modules/@img/colour": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/@img/colour/-/colour-1.1.0.tgz",
++      "integrity": "sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      }
++    },
++    "node_modules/@img/sharp-darwin-arm64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-darwin-arm64/-/sharp-darwin-arm64-0.35.6.tgz",
++      "integrity": "sha512-KYADSb7k/uEBsH4qROTt7d3Kyw/6EhJ7U3cfAnS3lNLahelMWpLkCNkkYQEcC0fvo2B5v4zbRS+iNvcARKS57A==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-darwin-arm64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-darwin-x64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-darwin-x64/-/sharp-darwin-x64-0.35.6.tgz",
++      "integrity": "sha512-JmPryNzWaIMVgJp0wtGH9Cnzg2y9iZBCh0ZpydpjX81GrrJ6TV5fdZ2iqY/41dzXZNi7zUfNCrOEO/gyxb9WzA==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-darwin-x64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-freebsd-wasm32": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-freebsd-wasm32/-/sharp-freebsd-wasm32-0.35.6.tgz",
++      "integrity": "sha512-LJKJXPzEEodPm/sxojGM3Hyw+ZRLEyiGWb7kbFSKp45Myu5z6Nz8AtXvPxRPYLqrovf57fVx2vMJjp8QpyK1kw==",
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "freebsd"
++      ],
++      "dependencies": {
++        "@img/sharp-wasm32": "0.35.6"
++      },
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-darwin-arm64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-darwin-arm64/-/sharp-libvips-darwin-arm64-1.3.5.tgz",
++      "integrity": "sha512-MJiGpG6czDeMzK6UdnrrCLYJEouGtLtsqiZZK8MOk0i+GPuKQ+lcpt7Hdi28h5Q0PLGpgTSm1AdWtAxSn6CD+A==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-darwin-x64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-darwin-x64/-/sharp-libvips-darwin-x64-1.3.5.tgz",
++      "integrity": "sha512-jFJxbGYWkY2heVwjNBMGq0C3p/iXO185mnTXXHmMsSU++/gUJRKRaeyEkNXAMq4/G5S+0wgI9cgJi6uPI+N1xw==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linux-arm": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-arm/-/sharp-libvips-linux-arm-1.3.5.tgz",
++      "integrity": "sha512-rxz62CIW3nu8nVQtjNzLsxU3I590vF3KyD5WIlGAxkFRAF8SRgCxuwJDxMUDFoRXDohHFuBO9l3KNOBY4FfPzQ==",
++      "cpu": [
++        "arm"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linux-arm64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-arm64/-/sharp-libvips-linux-arm64-1.3.5.tgz",
++      "integrity": "sha512-uobFASVW42cKPBb+Vzk/ISzq9POzJ2BurZFvZqamTctzBxcAHc8mOBg3m+kxywHoDaOFziZeTg6uCcMv3s3vkA==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linux-ppc64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-ppc64/-/sharp-libvips-linux-ppc64-1.3.5.tgz",
++      "integrity": "sha512-GGNQrxW1GlzSrAYU1s0e6Uf8w24xefGnqxdeC5nebMq/3vG5zhn1nejvUOEmCP97K2W8OnE3jkz+mJiYZonR9g==",
++      "cpu": [
++        "ppc64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linux-riscv64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-riscv64/-/sharp-libvips-linux-riscv64-1.3.5.tgz",
++      "integrity": "sha512-GPkVkpYZ0SUIntq4rVW5rdw9MDYCMHnRk4rk7jUb9kyBHaK4hZIyzaco5c4scbcOrihrx00ju2moYIVwaQb76g==",
++      "cpu": [
++        "riscv64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linux-s390x": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-s390x/-/sharp-libvips-linux-s390x-1.3.5.tgz",
++      "integrity": "sha512-euEyiYAiYzQsQaMiD2ozdHIhv6z7zpQAQ/+DF4U+rK+WX5O/HOtoUG4gzE9RDG3SnH14fjmb0doIETOmSXIXnQ==",
++      "cpu": [
++        "s390x"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linux-x64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-x64/-/sharp-libvips-linux-x64-1.3.5.tgz",
++      "integrity": "sha512-3VGDsRGFGVidz6AIeLWYxNlo6yZizVkEr0O3dgex6rsNHtCm6jgIj6bseSfOamn8Nq/Hcw6JZ9TxTT5ASjy+Sg==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linuxmusl-arm64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-arm64/-/sharp-libvips-linuxmusl-arm64-1.3.5.tgz",
++      "integrity": "sha512-9HL8D3phclHet2O7tYDc2iCvXWwK53K2Aq8vAhyRP0sGlaaPkNrjPSIHB0Zv70OV/k2XEOfM/R/TOQZf5YqTuA==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-libvips-linuxmusl-x64": {
++      "version": "1.3.5",
++      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-x64/-/sharp-libvips-linuxmusl-x64-1.3.5.tgz",
++      "integrity": "sha512-jqKulDPZucLJvnGhItA8h48eIiV8NbN5pPhYfv2KOYAA7JhuKSLIyrkhXcSoOpeTGpp6M9ALEPWR3WSD1lWTFg==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-linux-arm": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linux-arm/-/sharp-linux-arm-0.35.6.tgz",
++      "integrity": "sha512-Bt+upJ9wz8U77LRFAX+Js8m4YV77rSJzQaproiujWp+iuGixrb5K7fiB45r4z6Ggr2bNKtwOTAAYz/QwfLtGjw==",
++      "cpu": [
++        "arm"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linux-arm": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-linux-arm64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linux-arm64/-/sharp-linux-arm64-0.35.6.tgz",
++      "integrity": "sha512-XcdFuf3VFqBnbe6GzK2HJVrm4qxZFjvVt7MUO3+kIY2vVVt92/6RgnFlyYPr2jIMMYh2L0u3y6Cu51W+vlDeXg==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linux-arm64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-linux-ppc64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linux-ppc64/-/sharp-linux-ppc64-0.35.6.tgz",
++      "integrity": "sha512-kjOL3DyNNtMZp/yMMNjak5F0LrAB0tdkI23mq5vLBqKBbT/z4+Xm3BIt588j/1OIuj2/zT37B6HuuL65KLDUJQ==",
++      "cpu": [
++        "ppc64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linux-ppc64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-linux-riscv64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linux-riscv64/-/sharp-linux-riscv64-0.35.6.tgz",
++      "integrity": "sha512-Py3xmzx9Kdfon125Y8mhUxty+8HT002EZvXpO/5ChlBUssL7/wTsdioqe90ssgcKUacBIY6XPWDCNy3ga3vO7g==",
++      "cpu": [
++        "riscv64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linux-riscv64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-linux-s390x": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linux-s390x/-/sharp-linux-s390x-0.35.6.tgz",
++      "integrity": "sha512-zaUowlVkx7BNhLh4FwTiR3rPK24BzgdS31V2FBdYZPVPqCjevlWj+UyoEvAjUEsaVAIBBWvJ3ykExLgMAIz/rQ==",
++      "cpu": [
++        "s390x"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linux-s390x": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-linux-x64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linux-x64/-/sharp-linux-x64-0.35.6.tgz",
++      "integrity": "sha512-z3/TzV7HWy04uyYKJwZPoUIbiKeFhDZCfDbnSs8QidcXNT+EIWm5TqveYCRqcpN3prdZsG4rp58ImdPZXmeKQQ==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linux-x64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-linuxmusl-arm64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linuxmusl-arm64/-/sharp-linuxmusl-arm64-0.35.6.tgz",
++      "integrity": "sha512-1Zm1Fls7MArY5PYUDb9NXjm12oKCmhMoT0gd2u+gIzzXURtEe00Z7iBOYmgHmeSOk2vnQt1mQ73wvnRoWLT5Ag==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linuxmusl-arm64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-linuxmusl-x64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-linuxmusl-x64/-/sharp-linuxmusl-x64-0.35.6.tgz",
++      "integrity": "sha512-PW4giS1EckJ9xRssMaqByoapbipIlHqeisneFxzyMfe6DzWm7l0n7P/6pYXisNKVG0YCLpGi2O7SHlap0qn7Fg==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-libvips-linuxmusl-x64": "1.3.5"
++      }
++    },
++    "node_modules/@img/sharp-wasm32": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-wasm32/-/sharp-wasm32-0.35.6.tgz",
++      "integrity": "sha512-rHnklXQRJbyqcbSXK6mKSep9M9XM70xtiYQfwmlgzlWDgXutzvDXRL8Si2lYleuypW1VENqZoupsiKJEaS0kjg==",
++      "license": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
++      "optional": true,
++      "dependencies": {
++        "@emnapi/runtime": "^1.11.3"
++      },
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-webcontainers-wasm32": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-webcontainers-wasm32/-/sharp-webcontainers-wasm32-0.35.6.tgz",
++      "integrity": "sha512-N7Bw58M1wpNGLdW7i0PQ79Mrp9btFePJEee68kD1ucxBcMbEwbQHGrzClqDZ1S7eNDK5LuSqs661VwW9LilAlA==",
++      "cpu": [
++        "wasm32"
++      ],
++      "license": "Apache-2.0",
++      "optional": true,
++      "dependencies": {
++        "@img/sharp-wasm32": "0.35.6"
++      },
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-win32-arm64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-win32-arm64/-/sharp-win32-arm64-0.35.6.tgz",
++      "integrity": "sha512-KpzGhqW+gri4DQI2qWNSWFluXyX6Ads+9I+zAvfTzBJGPV77M8fx7pNSrt/U9LiYpgQwLFxINl0QpKckYD5h3A==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "Apache-2.0 AND LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-win32-ia32": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-win32-ia32/-/sharp-win32-ia32-0.35.6.tgz",
++      "integrity": "sha512-c/6yly6sQDY0C4f95WJ798K6pkzVETMrxCoWeaZAS7G/GKdQAgJXZZ410KhTle0xsmVYn1APJgiuSERRIgX4FQ==",
++      "cpu": [
++        "ia32"
++      ],
++      "license": "Apache-2.0 AND LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": "^20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
++    "node_modules/@img/sharp-win32-x64": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/@img/sharp-win32-x64/-/sharp-win32-x64-0.35.6.tgz",
++      "integrity": "sha512-EUgDbmorr4LYwGXHxhioVad3HkCu3kFVuuDzIQqEKrk6XwOCxXEIgqQchMdZpzfb1rnWLa/jDlC2ZLU5hz6zNQ==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "Apache-2.0 AND LGPL-3.0-or-later",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      }
++    },
+     "node_modules/@istanbuljs/schema": {
+       "version": "0.1.6",
+       "resolved": "https://registry.npmjs.org/@istanbuljs/schema/-/schema-0.1.6.tgz",
+@@ -404,6 +915,15 @@
+         "npm": "1.2.8000 || >= 1.4.16"
+       }
+     },
++    "node_modules/detect-libc": {
++      "version": "2.1.2",
++      "resolved": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
++      "integrity": "sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==",
++      "license": "Apache-2.0",
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/dunder-proto": {
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz",
+@@ -1291,7 +1811,6 @@
+       "version": "7.8.6",
+       "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz",
+       "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+-      "dev": true,
+       "license": "ISC",
+       "bin": {
+         "semver": "bin/semver.js"
+@@ -1351,6 +1870,55 @@
+       "integrity": "sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==",
+       "license": "ISC"
+     },
++    "node_modules/sharp": {
++      "version": "0.35.6",
++      "resolved": "https://registry.npmjs.org/sharp/-/sharp-0.35.6.tgz",
++      "integrity": "sha512-6MTx2/BiKtKIqmYG49Rovjaw9pSk/CM8w4Dy6gMCPFKw+ZpK/icwIJQnEGlkIzCR+HS4arUBzxNM6sE9CgNyeA==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "@img/colour": "^1.1.0",
++        "detect-libc": "^2.1.2",
++        "semver": "^7.8.6"
++      },
++      "engines": {
++        "node": ">=20.9.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/libvips"
++      },
++      "optionalDependencies": {
++        "@img/sharp-darwin-arm64": "0.35.6",
++        "@img/sharp-darwin-x64": "0.35.6",
++        "@img/sharp-freebsd-wasm32": "0.35.6",
++        "@img/sharp-libvips-darwin-arm64": "1.3.5",
++        "@img/sharp-libvips-darwin-x64": "1.3.5",
++        "@img/sharp-libvips-linux-arm": "1.3.5",
++        "@img/sharp-libvips-linux-arm64": "1.3.5",
++        "@img/sharp-libvips-linux-ppc64": "1.3.5",
++        "@img/sharp-libvips-linux-riscv64": "1.3.5",
++        "@img/sharp-libvips-linux-s390x": "1.3.5",
++        "@img/sharp-libvips-linux-x64": "1.3.5",
++        "@img/sharp-libvips-linuxmusl-arm64": "1.3.5",
++        "@img/sharp-libvips-linuxmusl-x64": "1.3.5",
++        "@img/sharp-linux-arm": "0.35.6",
++        "@img/sharp-linux-arm64": "0.35.6",
++        "@img/sharp-linux-ppc64": "0.35.6",
++        "@img/sharp-linux-riscv64": "0.35.6",
++        "@img/sharp-linux-s390x": "0.35.6",
++        "@img/sharp-linux-x64": "0.35.6",
++        "@img/sharp-linuxmusl-arm64": "0.35.6",
++        "@img/sharp-linuxmusl-x64": "0.35.6",
++        "@img/sharp-webcontainers-wasm32": "0.35.6",
++        "@img/sharp-win32-arm64": "0.35.6",
++        "@img/sharp-win32-ia32": "0.35.6",
++        "@img/sharp-win32-x64": "0.35.6"
++      },
++      "peerDependenciesMeta": {
++        "@types/node": {
++          "optional": true
++        }
++      }
++    },
+     "node_modules/shebang-command": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/shebang-command/-/shebang-command-2.0.0.tgz",
+@@ -1567,6 +2135,13 @@
+         "node": ">=20"
+       }
+     },
++    "node_modules/tslib": {
++      "version": "2.9.1",
++      "resolved": "https://registry.npmjs.org/tslib/-/tslib-2.9.1.tgz",
++      "integrity": "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==",
++      "license": "0BSD",
++      "optional": true
++    },
+     "node_modules/type-is": {
+       "version": "1.6.18",
+       "resolved": "https://registry.npmjs.org/type-is/-/type-is-1.6.18.tgz",
+diff --git a/package.json b/package.json
+index 626b626..833a4e8 100644
+--- a/package.json
++++ b/package.json
+@@ -12,7 +12,8 @@
+   "dependencies": {
+     "express": "^4.21.2",
+     "mongodb": "^7.10.0",
+-    "multer": "^2.5.0"
++    "multer": "^2.5.0",
++    "sharp": "^0.35.6"
+   },
+   "devDependencies": {
+     "c8": "^12.0.0"
+diff --git a/public/index.html b/public/index.html
+index 82601a3..577e428 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -4,6 +4,15 @@
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Bitwise Thought</title>
++<!-- Link previews do not run scripts: endpoints/preview.js draws the picture and adds the link's t to
++     this address. -->
++<meta property="og:type" content="website">
++<meta property="og:title" content="Bitwise Thought">
++<meta property="og:image" content="https://bitwisethought.net/preview.png">
++<meta property="og:image:width" content="1200">
++<meta property="og:image:height" content="630">
++<meta property="og:image:alt" content="Bitwise Thought logo">
++<meta name="twitter:card" content="summary_large_image">
+ <style>
+   [hidden] { display: none !important; }
+   html, body { height: 100%; margin: 0; background: #000; }
+diff --git a/test/link-preview.test.js b/test/link-preview.test.js
+new file mode 100644
+index 0000000..0ae16af
+--- /dev/null
++++ b/test/link-preview.test.js
+@@ -0,0 +1,83 @@
++"use strict";
++// Link previews (endpoints/preview.js): the server draws what the page would show.
++
++const { describe, it, before, after, beforeEach } = require("node:test");
++const assert = require("node:assert/strict");
++const sharp = require("sharp");
++const { startServer } = require("../testlib/start-server");
++const { client } = require("../testlib/client");
++const { download, isPublicAddress } = require("../lib/preview");
++
++const T0 = Date.parse("2026-01-01T00:00:00Z");
++
++let srv, c;
++before(async () => {
++  srv = await startServer();
++  c = client(srv.base);
++});
++after(() => srv.stop());
++beforeEach(() => srv.clearData());
++
++const preview = async (query = "") => {
++  const res = await c.get(`/preview.png${query}`);
++  assert.equal(res.status, 200);
++  assert.equal(res.headers.get("content-type"), "image/png");
++  return Buffer.from(await res.arrayBuffer());
++};
++const teapot = { url: "/test/teapot.png", createdAt: new Date(T0), expiry: new Date(T0 + 1000) };
++
++describe("the preview picture", () => {
++  it("is a 1200x630 card", async () => {
++    const meta = await sharp(await preview()).metadata();
++    assert.deepEqual([meta.width, meta.height], [1200, 630]);
++  });
++
++  it("shows the record that was live at t, in the brain or in the background", async () => {
++    const plain = await preview(`?t=${T0}`);
++    await srv.addRecord(teapot);
++    const mind = await preview(`?t=${T0}`);
++    assert.ok(!mind.equals(plain));
++    assert.ok((await preview(`?t=${T0 + 2000}`)).equals(plain), "expired by then");
++    srv.clearData();
++    await srv.addBackground(teapot);
++    const background = await preview(`?t=${T0}`);
++    assert.ok(!background.equals(plain) && !background.equals(mind));
++  });
++
++  it("falls back to the default look for an image that cannot be loaded, and for a bad t", async () => {
++    const plain = await preview(`?t=${T0}`);
++    await srv.addRecord({ ...teapot, url: "/test/missing.png" });
++    assert.ok((await preview(`?t=${T0}`)).equals(plain));
++    assert.ok((await preview("?t=abc")).equals(plain));
++  });
++});
++
++describe("the page's og:image", () => {
++  const image = async (query) => (await (await c.get(`/${query}`)).text()).match(/<meta property="og:image" content="([^"]*)">/)[1];
++
++  it("carries the link's t", async () => {
++    assert.equal(await image(`?t=${T0}`), `https://bitwisethought.net/preview.png?t=${T0}`);
++    assert.equal(await image(`index.html?t=${T0}`), `https://bitwisethought.net/preview.png?t=${T0}`);
++  });
++
++  it("carries the time of the visit without one, and never echoes other text", async () => {
++    const before = Date.now();
++    assert.ok(Number(new URL(await image("")).searchParams.get("t")) >= before);
++    assert.equal(await image("?t=%22%3E%3Cscript%3E"), "https://bitwisethought.net/preview.png?t=invalid");
++  });
++});
++
++describe("the server only downloads from public addresses", () => {
++  it("tells public from private", () => {
++    for (const ip of ["8.8.8.8", "2606:4700::1111"]) assert.ok(isPublicAddress(ip), ip);
++    for (const ip of ["127.0.0.1", "10.0.0.1", "172.18.0.2", "192.168.1.1", "169.254.169.254", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "2002:7f00:1::"]) {
++      assert.ok(!isPublicAddress(ip), ip);
++    }
++  });
++
++  it("refuses a private address written as numbers or as a name", async () => {
++    for (const url of [`${srv.base}/test/teapot.png`, "http://[::1]/x.png", "http://localhost/x.png", "http://2130706433/x.png"]) {
++      await assert.rejects(download(url), /not public/, url);
++    }
++  });
++});
+-- 
+2.43.0
+
